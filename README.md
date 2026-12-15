@@ -4,6 +4,13 @@ Une application de dessin en 3D qu'on pilote avec ses mains, sans souris ni clav
 
 Le détail du projet, des gestes et des outils est dans [BRIEF.md](BRIEF.md).
 
+## Essayer tout de suite (sans rien installer)
+
+- **Téléphone ou ordinateur** : https://firstoneee.github.io/main-levee/
+- **Casque VR** : https://firstoneee.github.io/main-levee/vr.html
+
+Autorise la caméra. Sur téléphone, pose-le face à toi pour avoir les deux mains libres.
+
 ## Installer
 
 Il faut [Node.js](https://nodejs.org) (version 18 ou plus) et git.

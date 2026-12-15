@@ -56,6 +56,8 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 
 ## Lancer le projet
 
+En ligne, sans rien installer : https://firstoneee.github.io/main-levee/ (téléphone et ordinateur) et https://firstoneee.github.io/main-levee/vr.html (casque).
+
 | Version | Commande | Adresse |
 |---|---|---|
 | Ordinateur | `npm run dev` | http://localhost:5173 |
