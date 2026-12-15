@@ -1,0 +1,71 @@
+# Main Levée • dessiner l'espace à la main
+
+## Le projet
+
+**Main Levée** est une application de dessin en trois dimensions qu'on pilote avec ses mains, sans souris ni clavier. Le projet part de la détection des mains par ordinateur (MediaPipe) et la pousse jusqu'à la réalité virtuelle. Il existe en deux versions. La première tourne sur un simple ordinateur : la webcam filme la main, MediaPipe repère 21 points sur chaque main, et le programme reconnaît des gestes pour dessiner, choisir ses outils et faire tourner la scène. La seconde version tourne sur un casque Meta Quest et va plus loin. On y dessine directement dans l'espace qui nous entoure, en réalité virtuelle ou en passthrough, c'est-à-dire par-dessus sa vraie pièce, que le casque filme. Les créations restent fixées à leur place dans la pièce : on peut tourner autour, s'en approcher ou s'en éloigner. L'objectif est d'imaginer et d'esquisser un espace à taille réelle, aussi naturellement qu'on dessinerait sur une feuille.
+
+## Version ordinateur (webcam)
+
+Technologies : p5.js (rendu 3D) et MediaPipe HandLandmarker (détection des mains).
+
+Main qui dessine (la main droite, ou la seule main visible) :
+
+| Geste | Action |
+|---|---|
+| Pincer pouce et index | Utiliser l'outil choisi |
+| V (index et majeur) tenu 0,4 s | Ouvrir ou fermer la palette |
+| Palette ouverte : pincer sur un bouton | Cliquer le bouton (un rond sert de curseur) |
+| Palette ouverte : pincer la barre du haut | Déplacer la palette |
+| Poing bien fermé 1,2 s | Tout effacer (jamais pendant ou juste après un pincement) |
+| Pincer pouce et majeur (n'importe quelle main) | Annuler le dernier élément |
+
+Deuxième main (navigation) :
+
+| Geste | Action |
+|---|---|
+| Main ouverte qui bouge | Tourner autour du dessin |
+| Pincer et tirer | Déplacer la scène |
+| Les deux mains pincées | Écarter pour zoomer, rapprocher pour dézoomer |
+
+Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
+
+La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Une grille au sol et l'ombre du curseur aident à lire la profondeur.
+
+## Version téléphone
+
+En attendant un casque, la version ordinateur tourne telle quelle sur téléphone (même page, même code, donc toujours à jour) : caméra frontale à la place de la webcam, téléphone posé face à soi pour garder les deux mains libres. Tous les gestes de la main marchent pareil. L'interface se resserre pour l'écran, et on peut aussi utiliser les doigts sur l'écran :
+
+| Doigts sur l'écran | Action |
+|---|---|
+| 1 doigt qui glisse | Tourner autour du dessin |
+| 2 doigts | Écarter pour zoomer, rapprocher pour dézoomer, glisser pour déplacer |
+| Tap à 2 doigts | Annuler |
+| Tap à 3 doigts | Rétablir |
+
+## Version casque (Meta Quest)
+
+Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas besoin de MediaPipe ici). Elle marche aussi avec les manettes.
+
+- **Main droite** : pincer pour utiliser l'outil.
+- **Main gauche** : tourner la paume vers soi ouvre la palette au-dessus du poignet, on touche les boutons avec l'index droit. Pincer la barre du haut et tirer pose la palette où on veut dans l'espace.
+- **Se déplacer** : main gauche pincée, on attrape le dessin et on le déplace. Les deux mains pincées : écarter pour agrandir, rapprocher pour réduire, tourner pour faire pivoter.
+- **Annuler** : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X). Annuler et Rétablir sont aussi dans la palette.
+- **Deux modes** : passthrough (on dessine dans sa vraie pièce) ou VR (fond noir avec une grille au sol).
+- **Outils** : les mêmes que sur ordinateur (crayon, pinceau, remplissage, gomme, règle avec mesure en centimètres, cube, sphère, cylindre avec dimensions affichées pendant le tracé), 8 couleurs, 3 tailles, plein ou fil de fer, annuler, vider.
+- **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
+
+## Lancer le projet
+
+| Version | Commande | Adresse |
+|---|---|---|
+| Ordinateur | `npm run dev` | http://localhost:5173 |
+| Téléphone | `npm run dev:tel` | https://IP-DU-MAC:5174 dans le navigateur du téléphone (même wifi) |
+| Casque | `npm run dev:vr` | https://IP-DU-MAC:5174/vr.html dans le navigateur du Quest |
+
+Le téléphone et le casque exigent HTTPS (sinon pas d'accès à la caméra). Le certificat est local (`npm run cert` pour le régénérer) : au premier accès, le navigateur du Quest signale un site non sécurisé, il faut choisir « Avancé » puis « Continuer ». L'adresse IP du Mac s'obtient avec `ipconfig getifaddr en0`.
+
+## Limites actuelles
+
+- Les dessins ne sont pas sauvegardés : ils disparaissent à la fin de la session.
+- Sur ordinateur, la profondeur reste approximative, car une webcam ne mesure pas la distance.
+- La version casque est pensée pour les droitiers (dessin à droite, menu à gauche).

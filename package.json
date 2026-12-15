@@ -1,0 +1,19 @@
+{
+  "name": "algocodux",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "npx --yes serve -l 5173 .",
+    "cert": "mkdir -p certs && openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/key.pem -out certs/cert.pem -days 365 -subj /CN=algocodux",
+    "dev:vr": "npx --yes serve -l 5174 --ssl-cert certs/cert.pem --ssl-key certs/key.pem .",
+    "dev:tel": "npx --yes serve -l 5174 --ssl-cert certs/cert.pem --ssl-key certs/key.pem ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "p5": "^2.4.0"
+  }
+}

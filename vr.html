@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>algoCodux • VR</title>
+  <style>
+    html,body{margin:0;background:#0c0c10;overflow:hidden;font-family:system-ui,sans-serif;color:#ddd}
+    #overlay{position:fixed;left:24px;top:24px;max-width:420px;z-index:2;line-height:1.5}
+    h1{font-size:20px;margin:0 0 8px}
+    p{margin:0 0 12px;font-size:14px;color:#aaa}
+    button{font:inherit;font-size:15px;padding:12px 18px;margin:0 8px 8px 0;border:0;border-radius:10px;background:#38bdf8;color:#04121c;cursor:pointer}
+    button:disabled{background:#333;color:#777;cursor:default}
+    #msg{color:#f472b6}
+  </style>
+  <script type="importmap">
+    {"imports":{
+      "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <div id="overlay">
+    <h1>algoCodux • dessin dans l'espace</h1>
+    <p>Main droite : pincer pour dessiner. Main gauche : tourne la paume vers toi pour ouvrir la palette, touche les boutons avec l'index droit. Pince la barre du haut pour poser la palette où tu veux.</p>
+    <p>Se déplacer : pince avec la main gauche et tire pour bouger le dessin. Pince avec les deux mains : écarte pour agrandir, rapproche pour réduire, tourne pour faire pivoter.</p>
+    <p>Annuler : un petit pincement pouce + majeur, avec n'importe quelle main (manettes : bouton A ou X).</p>
+    <button id="btn-ar" disabled>Entrer (passthrough)</button>
+    <button id="btn-vr" disabled>Entrer (VR)</button>
+    <p id="msg"></p>
+  </div>
+  <script type="module" src="vr.js"></script>
+</body>
+</html>
