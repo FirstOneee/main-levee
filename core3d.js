@@ -17,6 +17,7 @@ const _a = new THREE.Vector3();
 const UI = { paper: '#fbf9f4', ink: '#151515' };
 
 export const ICON_PATHS = {
+  grab: ['M12 3v18M3 12h18', 'M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3'],
   pencil: ['M4 20l1.2-4.2L16.5 4.5a2.1 2.1 0 0 1 3 3L8.2 18.8z', 'M14.5 6.5l3 3'],
   brush: ['M4 20c2.5 0 4-1.5 4-3.5S9.5 13 11 13s3 1.5 3 3', 'M11 13 20 4'],
   fill: ['M11 3 4 10l6.5 6.5a2 2 0 0 0 2.8 0L19 10.8z', 'M4 10h15', 'M20.5 15.5s1.5 1.8 1.5 3a1.5 1.5 0 0 1-3 0c0-1.2 1.5-3 1.5-3z'],
@@ -30,7 +31,7 @@ export const ICON_PATHS = {
   trash: ['M4 7h16M10 11v6M14 11v6', 'M6 7l1 13h10l1-13M9 7V4h6v3'],
   close: ['M6 6l12 12M18 6 6 18'],
 };
-export const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme']];
+export const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme'], ['grab', 'Déplacer']];
 export const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre']];
 export const TOOL_LIST = [...DRAW_TOOLS, ...SHAPE_TOOLS];
 export const SHAPES = ['ruler', 'cube', 'sphere', 'cylinder'];
@@ -240,6 +241,7 @@ let redoStack = [], flashText = '', flashT = -1e9;
 function record(h) { history.push(h); redoStack = []; }
 function addObj(obj) { drawing.add(obj); record({ type: 'add', objs: [obj] }); }
 function apply(h, reverse) {
+  if (h.type === 'move') { h.objs[0].position.copy(reverse ? h.from : h.to); return; }
   const add = (h.type === 'add') !== reverse;
   h.objs.forEach(o => add ? drawing.add(o) : drawing.remove(o));
 }
@@ -269,13 +271,14 @@ export function clearAll() {
 
 export let action = null, actionT = 0, toolChangedAt = 0;
 
-function hitTest(pw, pl) {
+export function hitTest(pw, pl = toLocal(pw)) {
   const box = new THREE.Box3();
   for (let i = drawing.children.length - 1; i >= 0; i--) {
     const o = drawing.children[i];
     if (o.userData.kind === 'stroke') {
       const lim = o.userData.r + 0.015 / zs();
-      if (o.userData.pts.some(q => q.distanceTo(pl) < lim)) return o;
+      const lp = pl.clone().sub(o.position);           // le trait a pu être déplacé
+      if (o.userData.pts.some(q => q.distanceTo(lp) < lim)) return o;
     } else if (box.setFromObject(o).expandByScalar(0.015).containsPoint(pw)) {
       return o;
     }
@@ -290,10 +293,15 @@ function erase(pw) {
   record({ type: 'remove', objs: [o] });
 }
 
-export function begin(pw) {
+// pick : objet déjà visé (rayon du doigt sur téléphone) ; sinon on prend ce qui est au point pw
+export function begin(pw, pick = null) {
   const tool = state.tool, p = toLocal(pw), k = zs();
   actionT = performance.now();
-  if (tool === 'brush' || tool === 'pencil' || tool === 'fill') {
+  if (tool === 'grab') {
+    const obj = pick || hitTest(pw, p);
+    if (obj) action = { tool, grab: obj, last: p.clone(), from: obj.position.clone() };
+    else { action = { tool }; flash('Rien à attraper ici'); }
+  } else if (tool === 'brush' || tool === 'pencil' || tool === 'fill') {
     const r = tool === 'brush' ? radius() : tool === 'pencil' ? Math.max(0.0012, radius() * 0.35) : 0.0015;
     const s = new Stroke(state.color, r / k, tool === 'brush' ? 'brush' : 'pencil');
     drawing.add(s.mesh);
@@ -329,7 +337,9 @@ export function begin(pw) {
 export function move(pw) {
   if (!action) return;
   const t = action.tool, p = toLocal(pw);
-  if (action.stroke) action.stroke.add(p);
+  if (t === 'grab') {
+    if (action.grab) { action.grab.position.add(p.clone().sub(action.last)); action.last.copy(p); }
+  } else if (action.stroke) action.stroke.add(p);
   else if (t === 'eraser') erase(pw);
   else if (t === 'ruler') {
     const b = snap(action.a, p);
@@ -347,7 +357,10 @@ export function move(pw) {
 export function end() {
   if (!action) return;
   const t = action.tool;
-  if (t === 'fill') {
+  if (t === 'grab') {
+    const o = action.grab;
+    if (o && o.position.distanceTo(action.from) > 0.002) record({ type: 'move', objs: [o], from: action.from, to: o.position.clone() });
+  } else if (t === 'fill') {
     drawing.remove(action.stroke.mesh);
     const m = makeFill(action.stroke.pts, action.color);
     if (m) addObj(m);
@@ -369,6 +382,7 @@ export function end() {
 // abandonne le tracé en cours sans rien garder
 export function cancel() {
   if (!action) return;
+  if (action.tool === 'grab') { if (action.grab) action.grab.position.copy(action.from); action = null; return; }
   if (action.stroke) drawing.remove(action.stroke.mesh);
   if (action.g) drawing.remove(action.g);
   if (action.obj) drawing.remove(action.obj);
@@ -388,6 +402,7 @@ export const HINTS = {
   cube: 'Pince à un coin du cube',
   sphere: 'Pince au centre de la sphère',
   cylinder: 'Pince au centre de la base',
+  grab: 'Pince un dessin pour l\'attraper',
 };
 
 // consigne liée à l'outil : quoi faire maintenant (vide si rien à dire)
@@ -397,8 +412,9 @@ export function toolHint() {
     if (t === 'fill') return 'Fais le tour, relâche pour remplir';
     if (t === 'ruler') return 'Tire, relâche pour poser';
     if (SHAPES.includes(t)) return 'Garde pincé, écarte, relâche pour poser';
+    if (t === 'grab') return action.grab ? 'Emmène-le où tu veux, relâche pour le poser' : '';
     return '';
   }
-  if (performance.now() - toolChangedAt < 4000 || t === 'fill' || SHAPES.includes(t)) return HINTS[t];
+  if (performance.now() - toolChangedAt < 4000 || t === 'fill' || t === 'grab' || SHAPES.includes(t)) return HINTS[t];
   return '';
 }

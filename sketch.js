@@ -18,7 +18,7 @@ const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const COLORS = ['#ffffff', '#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa', '#1f1f1f'];
 const SIZES = { S: 3, M: 8, L: 16 };
-const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme']];
+const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme'], ['grab', 'Déplacer']];
 const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre']];
 const TOOLS = [...DRAW_TOOLS, ...SHAPE_TOOLS];
 const FLOOR_Y = 300;
@@ -83,6 +83,7 @@ async function initLandmarker() {
 // ---------- palette (HTML, pilotée au curseur de la main) ----------
 
 const ICON_PATHS = {
+  grab: ['M12 3v18M3 12h18', 'M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3'],
   pencil: ['M4 20l1.2-4.2L16.5 4.5a2.1 2.1 0 0 1 3 3L8.2 18.8z', 'M14.5 6.5l3 3'],
   brush: ['M4 20c2.5 0 4-1.5 4-3.5S9.5 13 11 13s3 1.5 3 3', 'M11 13 20 4'],
   fill: ['M11 3 4 10l6.5 6.5a2 2 0 0 0 2.8 0L19 10.8z', 'M4 10h15', 'M20.5 15.5s1.5 1.8 1.5 3a1.5 1.5 0 0 1-3 0c0-1.2 1.5-3 1.5-3z'],
@@ -287,7 +288,15 @@ function camToWorld(c) {
 function record(h) { undoStack.push(h); redoStack = []; }
 function addItem(it) { items.push(it); record({ type: 'add', objs: [it] }); }
 
+// décale un élément (traits, formes) d'un vecteur
+function shiftItem(it, d) {
+  if (it.pts) it.pts.forEach(q => q.add(d));
+  if (it.a) it.a.add(d);
+  if (it.b) it.b.add(d);
+}
+
 function apply(h, reverse) {
+  if (h.type === 'move') { shiftItem(h.objs[0], reverse ? p5.Vector.mult(h.delta, -1) : h.delta); return; }
   const add = (h.type === 'add') !== reverse;
   if (add) items.push(...h.objs);
   else items = items.filter(i => !h.objs.includes(i));
@@ -370,6 +379,12 @@ function toolStart(p) {
   const t = state.tool;
   actionT = millis();
   if (t === 'eraser') { action = { type: 'eraser' }; eraseAt(p); return; }
+  if (t === 'grab') {
+    const it = hitTest(p);
+    action = { type: 'grab', it, last: p.copy(), total: createVector(0, 0, 0) };
+    if (!it) flash('Rien à attraper ici');
+    return;
+  }
   if (t === 'pencil') action = { ...base, type: 'stroke', style: 'pencil', w: Math.max(1.5, base.w * 0.35), pts: [p] };
   if (t === 'brush') action = { ...base, type: 'stroke', style: 'brush', pts: [p] };
   if (t === 'fill') action = { ...base, type: 'fill', pts: [p] };
@@ -382,6 +397,12 @@ function toolStart(p) {
 function toolMove(p) {
   if (!action) return;
   if (action.type === 'eraser') eraseAt(p);
+  if (action.type === 'grab' && action.it) {
+    const d = p5.Vector.sub(p, action.last);
+    shiftItem(action.it, d);
+    action.total.add(d);
+    action.last = p.copy();
+  }
   if (action.type === 'stroke' || action.type === 'fill') {
     const last = action.pts[action.pts.length - 1];
     if (p5.Vector.dist(last, p) > 4) action.pts.push(p);
@@ -396,6 +417,10 @@ function toolEnd() {
   const a = action;
   action = null;
   if (a.type === 'eraser') return;
+  if (a.type === 'grab') {
+    if (a.it && a.total.mag() > 2) record({ type: 'move', objs: [a.it], delta: a.total });
+    return;
+  }
   const big = a.type === 'stroke' ? a.pts.length > 1
     : a.type === 'fill' ? a.pts.length > 2
     : a.type === 'sphere' ? a.r > 5
@@ -545,6 +570,7 @@ const HINTS = {
   cube: 'Pince à un coin du cube',
   sphere: 'Pince au centre de la sphère',
   cylinder: 'Pince au centre de la base',
+  grab: 'Pince un dessin pour l\'attraper',
 };
 function hintText() {
   if (millis() - flashT < 900) return flashText;
@@ -556,9 +582,10 @@ function hintText() {
     if (t === 'fill') return 'Fais le tour, relâche pour remplir';
     if (t === 'ruler') return 'Tire, relâche pour poser';
     if (SHAPES.includes(t)) return 'Garde pincé, écarte, relâche pour poser';
+    if (t === 'grab') return action.it ? 'Emmène-le où tu veux, relâche pour le poser' : '';
     return '';
   }
-  if (millis() - toolChangedAt < 4000 || t === 'fill' || SHAPES.includes(t)) return HINTS[t];
+  if (millis() - toolChangedAt < 4000 || t === 'fill' || t === 'grab' || SHAPES.includes(t)) return HINTS[t];
   return '';
 }
 
@@ -585,7 +612,7 @@ function draw() {
   rotateY(rotY);
   drawRoom();
   for (const it of items) drawItem(it);
-  if (action && action.type !== 'eraser') drawItem(action);
+  if (action && action.type !== 'eraser' && action.type !== 'grab') drawItem(action);
 
   // ombre du curseur au sol, pour lire la profondeur
   const showCursor = cur3d && !menuOpen && !twoHand;

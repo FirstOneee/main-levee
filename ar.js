@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import {
   COLORS, state, drawing, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, UNIT_SPHERE, Y, measure, actionT,
-  undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius,
+  undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest,
 } from './core3d.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -196,6 +196,31 @@ function updateHand() {
   return wp;
 }
 
+// ---------- attraper un dessin : ce que vise le doigt ----------
+
+const ray = new THREE.Raycaster();
+// renvoie { obj, dist } : le dessin touché par le rayon (ou frôlé à 1,5 cm près pour les traits fins)
+function pickAlong(origin, dir) {
+  ray.set(origin, dir);
+  ray.far = 5;
+  const hits = ray.intersectObjects(drawing.children, true).filter(h => h.object.visible && !h.object.isSprite);
+  if (hits.length) {
+    let o = hits[0].object;
+    while (o.parent && o.parent !== drawing) o = o.parent;
+    return { obj: o, dist: hits[0].distance };
+  }
+  for (let d = 0.1; d <= 2.5; d += 0.015) {
+    const o = hitTest(origin.clone().addScaledVector(dir, d));
+    if (o) return { obj: o, dist: d };
+  }
+  return null;
+}
+function screenRay(x, y) {
+  camera.updateMatrixWorld();
+  const o = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+  return { o, d: screenToWorld(x, y, 1).sub(o).normalize() };
+}
+
 // ---------- doigts sur l'écran ----------
 
 let fingerDraw = null, touchG = null, touchNav = false, fingerDist = 0.45;
@@ -209,7 +234,15 @@ gl.addEventListener('touchstart', e => {
   const p = tPts(e);
   if (p.length === 1 && !touchG) {
     touchG = { max: 1, t0: now(), moved: false, x0: p[0].x, y0: p[0].y };
-    if (!handDrawing) { fingerDraw = { x: p[0].x, y: p[0].y }; begin(screenToWorld(p[0].x, p[0].y, fingerDist)); }
+    if (!handDrawing) {
+      fingerDraw = { x: p[0].x, y: p[0].y, dist: fingerDist };
+      let pick = null;
+      if (state.tool === 'grab') {                      // on attrape à la distance où se trouve le dessin
+        const r = screenRay(p[0].x, p[0].y), hit = pickAlong(r.o, r.d);
+        if (hit) { pick = hit.obj; fingerDraw.dist = hit.dist; }
+      }
+      begin(screenToWorld(p[0].x, p[0].y, fingerDraw.dist), pick);
+    }
     return;
   }
   // 2 doigts ou plus : on arrête le trait (oublié s'il venait de commencer) et on passe en navigation
@@ -303,7 +336,7 @@ renderer.setAnimationLoop(() => {
   updateView();
   detect();
   const hw = updateHand();
-  const fw = fingerDraw ? screenToWorld(fingerDraw.x, fingerDraw.y, fingerDist) : null;
+  const fw = fingerDraw ? screenToWorld(fingerDraw.x, fingerDraw.y, fingerDraw.dist || fingerDist) : null;
   if (fw) move(fw);                                   // le trait suit aussi le téléphone qui bouge
 
   const at = fw || hw;
@@ -327,14 +360,14 @@ renderer.setAnimationLoop(() => {
 
 // ---------- mode pièce : WebXR, le dessin reste fixé dans la pièce ----------
 
-let xrOn = false, xrTracking = true, xrDraw = null, xrTap = null;
+let xrOn = false, xrTracking = true, xrDraw = null, xrTap = null, xrDist = 0.45;
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _qq = new THREE.Quaternion();
 const xrCtrls = [0, 1].map(i => { const c = renderer.xr.getController(i); c.userData.sel = false; scene.add(c); return c; });
 
 // point visé par le doigt, à la distance réglée devant le téléphone
-function ctrlPoint(c) {
+function ctrlPoint(c, dist = fingerDist) {
   c.getWorldPosition(_o); c.getWorldQuaternion(_qq);
-  return _o.clone().addScaledVector(_d.set(0, 0, -1).applyQuaternion(_qq), fingerDist);
+  return _o.clone().addScaledVector(_d.set(0, 0, -1).applyQuaternion(_qq), dist);
 }
 function viewPoint() {
   const cam = renderer.xr.getCamera();
@@ -346,7 +379,16 @@ xrCtrls.forEach(c => {
   c.addEventListener('selectstart', () => {
     c.userData.sel = true;
     const n = xrCtrls.filter(x => x.userData.sel).length;
-    if (n === 1) { xrTap = { t0: now(), max: 1 }; xrDraw = c; begin(ctrlPoint(c)); }
+    if (n === 1) {
+      xrTap = { t0: now(), max: 1 }; xrDraw = c; xrDist = fingerDist;
+      let pick = null;
+      if (state.tool === 'grab') {                      // le dessin touché suit le téléphone, à sa distance
+        c.getWorldPosition(_o); c.getWorldQuaternion(_qq);
+        const hit = pickAlong(_o.clone(), _d.set(0, 0, -1).applyQuaternion(_qq).clone());
+        if (hit) { pick = hit.obj; xrDist = hit.dist; }
+      }
+      begin(ctrlPoint(c, xrDist), pick);
+    }
     else {
       if (xrTap) xrTap.max = n;
       if (xrDraw) { if (now() - actionT < 300) cancel(); else end(); xrDraw = null; }   // 2e doigt : pas un trait
@@ -369,14 +411,14 @@ function xrHint() {
   const f = flashMsg();
   if (f) return f;
   if (!xrTracking) return 'Bouge doucement le téléphone pour scanner la pièce';
-  const t = toolHint().replace('Garde pincé', 'Garde le doigt').replace(/^Pince/, 'Touche l\'écran');
+  const t = toolHint().replace('Garde pincé', 'Garde le doigt').replace(/^Pince/, 'Touche');
   if (t) return t;
   if (!drawing.children.length) return 'Garde le doigt sur l\'écran et bouge le téléphone';
   return '';
 }
 
 function xrFrame() {
-  const p = xrDraw ? ctrlPoint(xrDraw) : null;
+  const p = xrDraw ? ctrlPoint(xrDraw, xrDist) : null;
   if (p) move(p);
   const at = p || viewPoint();                         // au repos : le point où le trait commencera
   const erasing = state.tool === 'eraser';

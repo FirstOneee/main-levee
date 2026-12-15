@@ -27,7 +27,7 @@ Deuxième main (navigation) :
 | Pincer et tirer | Déplacer la scène |
 | Les deux mains pincées | Écarter pour zoomer, rapprocher pour dézoomer |
 
-Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
+Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, déplacer (on pince un dessin et on l'emmène où on veut), règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
 
 La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Une grille au sol et l'ombre du curseur aident à lire la profondeur.
 
@@ -56,7 +56,7 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 - **Se déplacer** : main gauche pincée, on attrape le dessin et on le déplace. Les deux mains pincées : écarter pour agrandir, rapprocher pour réduire, tourner pour faire pivoter.
 - **Annuler** : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X). Annuler et Rétablir sont aussi dans la palette.
 - **Deux modes** : passthrough (on dessine dans sa vraie pièce) ou VR (fond noir avec une grille au sol).
-- **Outils** : les mêmes que sur ordinateur (crayon, pinceau, remplissage, gomme, règle avec mesure en centimètres, cube, sphère, cylindre avec dimensions affichées pendant le tracé), 8 couleurs, 3 tailles, plein ou fil de fer, annuler, vider.
+- **Outils** : les mêmes que sur ordinateur (crayon, pinceau, remplissage, gomme, déplacer, règle avec mesure en centimètres, cube, sphère, cylindre avec dimensions affichées pendant le tracé), 8 couleurs, 3 tailles, plein ou fil de fer, annuler, vider.
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
 
 ## Lancer le projet
