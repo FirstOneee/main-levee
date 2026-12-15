@@ -6,6 +6,8 @@
 //   pouce + majeur = annuler, V tenu = palette, poing tenu = tout effacer.
 // Au doigt : 1 doigt = dessiner devant le téléphone, 2 doigts = déplacer / agrandir le dessin,
 //   tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
+// Mode pièce (WebXR : Android, ou iPhone via Variant Launch) : le téléphone suit sa position dans la pièce,
+//   le dessin reste à sa place. On dessine en gardant le doigt sur l'écran et en bougeant le téléphone.
 // Interface inspirée de Tilt Brush : la palette est sous le pouce de la main qui tient le téléphone, l'autre main peint.
 
 import * as THREE from 'three';
@@ -297,6 +299,7 @@ function hintText(handSeen) {
 // ---------- boucle ----------
 
 renderer.setAnimationLoop(() => {
+  if (xrOn) { xrFrame(); return; }
   updateView();
   detect();
   const hw = updateHand();
@@ -321,6 +324,113 @@ renderer.setAnimationLoop(() => {
 
   renderer.render(scene, camera);
 });
+
+// ---------- mode pièce : WebXR, le dessin reste fixé dans la pièce ----------
+
+let xrOn = false, xrTracking = true, xrDraw = null, xrTap = null;
+const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _qq = new THREE.Quaternion();
+const xrCtrls = [0, 1].map(i => { const c = renderer.xr.getController(i); c.userData.sel = false; scene.add(c); return c; });
+
+// point visé par le doigt, à la distance réglée devant le téléphone
+function ctrlPoint(c) {
+  c.getWorldPosition(_o); c.getWorldQuaternion(_qq);
+  return _o.clone().addScaledVector(_d.set(0, 0, -1).applyQuaternion(_qq), fingerDist);
+}
+function viewPoint() {
+  const cam = renderer.xr.getCamera();
+  cam.getWorldPosition(_o); cam.getWorldDirection(_d);
+  return _o.clone().addScaledVector(_d, fingerDist);
+}
+
+xrCtrls.forEach(c => {
+  c.addEventListener('selectstart', () => {
+    c.userData.sel = true;
+    const n = xrCtrls.filter(x => x.userData.sel).length;
+    if (n === 1) { xrTap = { t0: now(), max: 1 }; xrDraw = c; begin(ctrlPoint(c)); }
+    else {
+      if (xrTap) xrTap.max = n;
+      if (xrDraw) { if (now() - actionT < 300) cancel(); else end(); xrDraw = null; }   // 2e doigt : pas un trait
+    }
+  });
+  c.addEventListener('selectend', () => {
+    c.userData.sel = false;
+    if (xrDraw === c) { end(); xrDraw = null; }
+    if (!xrCtrls.some(x => x.userData.sel) && xrTap) {
+      if (xrTap.max >= 2 && now() - xrTap.t0 < 400) xrTap.max === 2 ? undo() : redo();   // tap à 2 / 3 doigts
+      xrTap = null;
+    }
+  });
+});
+// toucher la palette ne doit pas dessiner
+['panel', 'dock', 'size'].forEach(id => $(id).addEventListener('beforexrselect', e => e.preventDefault()));
+addEventListener('vlaunch-ar-tracking', e => { xrTracking = e.detail.status === 'normal'; });
+
+function xrHint() {
+  const f = flashMsg();
+  if (f) return f;
+  if (!xrTracking) return 'Bouge doucement le téléphone pour scanner la pièce';
+  const t = toolHint().replace('Garde pincé', 'Garde le doigt').replace(/^Pince/, 'Touche l\'écran');
+  if (t) return t;
+  if (!drawing.children.length) return 'Garde le doigt sur l\'écran et bouge le téléphone';
+  return '';
+}
+
+function xrFrame() {
+  const p = xrDraw ? ctrlPoint(xrDraw) : null;
+  if (p) move(p);
+  const at = p || viewPoint();                         // au repos : le point où le trait commencera
+  const erasing = state.tool === 'eraser';
+  cursor.visible = !erasing;
+  eraserCursor.visible = erasing;
+  cursor.position.copy(at);
+  eraserCursor.position.copy(at);
+  cursor.material.color.set(state.color);
+  cursor.scale.setScalar(Math.max(radius(), 0.003) * (p ? 1.2 : 1));
+  const text = xrHint(), h = $('hint');
+  h.style.display = text ? 'block' : 'none';
+  if (text && h.textContent !== text) h.textContent = text;
+  renderer.render(scene, camera);
+}
+
+async function startRoom() {
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local'],
+      optionalFeatures: ['dom-overlay', 'hit-test', 'anchors'],
+      domOverlay: { root: $('ui') },
+    });
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    xrOn = true;
+    document.body.classList.add('xr');
+    $('start').remove();
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
+    session.addEventListener('end', () => location.reload());
+  } catch (e) {
+    $('err').textContent = 'Mode pièce impossible : ' + e.message;
+  }
+}
+
+// le bouton « Mode pièce » n'apparaît que si le téléphone sait le faire
+async function checkRoom() {
+  const btn = $('goRoom'), note = $('roomNote');
+  if (!btn) return;
+  const ok = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  const vl = window.__vlaunch;
+  if (ok) {
+    btn.hidden = false; btn.textContent = 'Mode pièce'; btn.onclick = startRoom;
+    note.textContent = 'Le dessin reste à sa place : tourne autour, pars et reviens.';
+  } else if (vl && vl.launchRequired) {
+    btn.hidden = false; btn.textContent = 'Ouvrir le mode pièce'; btn.onclick = () => window.VLaunch.launch();
+    note.textContent = 'S\'ouvre dans Variant Launch (App Clip), sans installation.';
+  } else {
+    btn.hidden = true;
+    note.textContent = 'Mode pièce : Android (Chrome) pour l\'instant, iPhone dès que la clé Variant Launch est ajoutée.';
+  }
+}
+checkRoom();
+addEventListener('vlaunch-ready', checkRoom);
 
 // ---------- interface (inspirée de Tilt Brush) ----------
 

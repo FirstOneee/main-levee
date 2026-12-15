@@ -2,6 +2,13 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <script>
+    // Variant Launch : donne le WebXR (mode pièce) à l'iPhone. Mettre ici la clé SDK du projet (launchar.app).
+    // Vide = mode pièce sur Android seulement.
+    window.VLAUNCH_KEY = '';
+    window.addEventListener('vlaunch-initialized', e => { window.__vlaunch = e.detail; dispatchEvent(new Event('vlaunch-ready')); });
+    if (window.VLAUNCH_KEY) document.write('<script src="https://launchar.app/sdk/v1?key=' + window.VLAUNCH_KEY + '"><\/script>');
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#000000">
@@ -101,7 +108,10 @@
     #start p{margin:0;color:#b9b9c6;font:400 16px/1.5 system-ui}
     #start ul{margin:0;padding:0;list-style:none;display:grid;gap:10px;color:#d6d6de;font:400 15px/1.4 system-ui}
     #start li b{color:#fff}
-    #go{height:56px;border-radius:16px;background:#fff;color:#111;font:700 17px system-ui}
+    #goRoom{height:56px;border-radius:16px;background:#fff;color:#111;font:700 17px system-ui}
+    #go{height:52px;border-radius:16px;border:1px solid rgba(255,255,255,.25);color:#fff;font:600 16px system-ui}
+    #start .note{margin:-6px 0 0;color:var(--muted);font:400 13px/1.4 system-ui}
+    body.xr #cam,body.xr #status{display:none}
     #err{color:var(--danger);font:500 14px system-ui;min-height:1em}
     #start a{color:var(--muted);font:500 13px system-ui;text-align:center}
   </style>
@@ -116,6 +126,7 @@
   <video id="cam" playsinline muted autoplay></video>
   <canvas id="gl"></canvas>
 
+  <div id="ui">
   <div id="hint" class="glass"></div>
   <div id="status" class="glass"><i></i><span>main</span></div>
 
@@ -157,17 +168,19 @@
     <button id="undoBtn" class="round glass" aria-label="Annuler"></button>
     <button id="redoBtn" class="round glass" aria-label="Rétablir"></button>
   </div>
+  </div>
 
   <div id="start">
     <h1>Main Levée</h1>
     <p>Ton téléphone devient le casque : vise la pièce et dessine dedans.</p>
     <ul>
-      <li>Tiens le téléphone d'une main, la palette est sous ton <b>pouce</b>.</li>
-      <li>Mets l'autre main <b>devant la caméra</b> et <b>pince pouce + index</b> pour dessiner dans l'espace.</li>
-      <li>Ou dessine <b>au doigt</b> sur l'écran. Deux doigts : déplacer et agrandir le dessin.</li>
-      <li><b>Pouce + majeur</b> ou <b>tap à deux doigts</b> : annuler.</li>
+      <li><b>Mode pièce</b> : garde le doigt sur l'écran et bouge le téléphone pour dessiner. Le dessin reste à sa place : tourne autour, pars et reviens.</li>
+      <li><b>Mode simple</b> : le dessin suit le téléphone si tu marches, mais tu peux dessiner avec ta <b>main devant la caméra</b> (pince pouce + index).</li>
+      <li>La palette est sous ton <b>pouce</b>. <b>Tap à deux doigts</b> : annuler.</li>
     </ul>
-    <button id="go">Commencer</button>
+    <button id="goRoom" hidden>Mode pièce</button>
+    <p id="roomNote" class="note"></p>
+    <button id="go">Mode simple</button>
     <div id="err"></div>
     <a href="./?ordi">Version ordinateur (webcam)</a>
   </div>
