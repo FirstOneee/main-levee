@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import {
   COLORS, state, drawing, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, UNIT_SPHERE, Y, measure, actionT,
-  undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest,
+  undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest, PICK_TOOLS, MODELS, placeModel,
 } from './core3d.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -237,7 +237,7 @@ gl.addEventListener('touchstart', e => {
     if (!handDrawing) {
       fingerDraw = { x: p[0].x, y: p[0].y, dist: fingerDist };
       let pick = null;
-      if (state.tool === 'grab') {                      // on attrape à la distance où se trouve le dessin
+      if (PICK_TOOLS.includes(state.tool)) {                      // on attrape à la distance où se trouve le dessin
         const r = screenRay(p[0].x, p[0].y), hit = pickAlong(r.o, r.d);
         if (hit) { pick = hit.obj; fingerDraw.dist = hit.dist; }
       }
@@ -382,7 +382,7 @@ xrCtrls.forEach(c => {
     if (n === 1) {
       xrTap = { t0: now(), max: 1 }; xrDraw = c; xrDist = fingerDist;
       let pick = null;
-      if (state.tool === 'grab') {                      // le dessin touché suit le téléphone, à sa distance
+      if (PICK_TOOLS.includes(state.tool)) {                      // le dessin touché suit le téléphone, à sa distance
         c.getWorldPosition(_o); c.getWorldQuaternion(_qq);
         const hit = pickAlong(_o.clone(), _d.set(0, 0, -1).applyQuaternion(_qq).clone());
         if (hit) { pick = hit.obj; xrDist = hit.dist; }
@@ -508,6 +508,24 @@ function toolButtons(list, el) {
 }
 toolButtons(DRAW_TOOLS, $('drawTools'));
 toolButtons(SHAPE_TOOLS, $('shapeTools'));
+// modèles de référence : posés en transparence à 1,5 m devant le téléphone, pour dessiner par-dessus
+MODELS.forEach(([v, l]) => {
+  const b = document.createElement('button');
+  b.className = 'tool';
+  b.innerHTML = icon(v) + l;
+  b.onclick = () => {
+    const cam = xrOn ? renderer.xr.getCamera() : camera;
+    cam.updateMatrixWorld();
+    const o = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+    d.y = 0;
+    if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+    const at = o.clone().addScaledVector(d.normalize(), 1.5);
+    placeModel(v, at, o.y - 1.4, Math.atan2(o.x - at.x, o.z - at.z));   // téléphone tenu à ~1,4 m du sol
+    togglePanel(false);
+  };
+  $('modelTools').appendChild(b);
+});
 $('solid').onclick = () => { state.wire = false; refresh(); };
 $('wire').onclick = () => { state.wire = true; refresh(); };
 

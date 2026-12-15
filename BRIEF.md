@@ -52,11 +52,15 @@ Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur tein
 Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas besoin de MediaPipe ici). Elle marche aussi avec les manettes.
 
 - **Main droite** : pincer pour utiliser l'outil.
-- **Main gauche** : tourner la paume vers soi ouvre la palette au-dessus du poignet, on touche les boutons avec l'index droit. Pincer la barre du haut et tirer pose la palette où on veut dans l'espace.
+- **Main gauche** : tourner la paume vers soi fait apparaître une petite barre au-dessus du poignet : Couleur, Pinceaux, Outils, Formes, Annuler, Rétablir. Toucher un onglet (index droit) ouvre un seul petit menu au-dessus de la barre ; on glisse le doigt sur les curseurs. Pincer la poignée du menu et tirer le pose où on veut dans l'espace. Maquette : Figma, cadre « VR • Menu compact V3 ». Aperçu sans casque : `vr.html?apercu=color` (ou `brush`, `tools`, `shapes`).
 - **Se déplacer** : main gauche pincée, on attrape le dessin et on le déplace. Les deux mains pincées : écarter pour agrandir, rapprocher pour réduire, tourner pour faire pivoter.
 - **Annuler** : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X). Annuler et Rétablir sont aussi dans la palette.
 - **Deux modes** : passthrough (on dessine dans sa vraie pièce) ou VR (fond noir avec une grille au sol).
-- **Outils** : les mêmes que sur ordinateur (crayon, pinceau, remplissage, gomme, déplacer, règle avec mesure en centimètres, cube, sphère, cylindre avec dimensions affichées pendant le tracé), 8 couleurs, 3 tailles, plein ou fil de fer, annuler, vider.
+- **Couleur** : carré saturation / luminosité, barre de teinte, opacité, valeurs R V B et hex, pipette, 18 couleurs prêtes.
+- **Pinceaux** (9) : crayon, pinceau, feutre, surligneur, plume, fusain, aquarelle, néon, craie. Taille continue de 2 à 50 mm, opacité.
+- **Outils** : peindre (remplir une zone), gomme, déplacer, pipette, dupliquer, vider, exporter en .glb.
+- **Formes** : règle avec mesure en centimètres, cube, sphère, cylindre, cône, plan (dimensions affichées pendant le tracé), plein ou fil de fer.
+- **Modèles de référence** (onglet Formes, aussi sur téléphone) : mannequin, chaise, canapé, renard. Posés au sol à 1,2 m, à 35 % d'opacité, pour dessiner par-dessus ; on les déplace, duplique, gomme ou annule comme un dessin. Fichiers dans `modeles/` (CC-BY 4.0, crédits dans `modeles/CREDITS.md`).
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
 
 ## Lancer le projet

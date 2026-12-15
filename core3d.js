@@ -2,11 +2,13 @@
 // Traits, remplissage, formes, règle, gomme, annuler / rétablir. Tout est en mètres, dans le groupe `drawing`.
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 export const COLORS = ['#ffffff', '#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa', '#1f1f1f'];
 export const SIZES = { S: 0.003, M: 0.007, L: 0.015 };           // rayon en mètres
 // r : rayon libre (curseur de taille du téléphone) ; sinon on prend la taille S / M / L
-export const state = { tool: 'brush', color: COLORS[1], size: 'M', wire: false, r: null };
+export const state = { tool: 'brush', color: COLORS[1], size: 'M', wire: false, r: null, opacity: 1 };
 export const radius = () => state.r || SIZES[state.size];
 
 // tous les dessins : fixés à la pièce, mais on peut les déplacer / agrandir / tourner
@@ -30,17 +32,56 @@ export const ICON_PATHS = {
   redo: ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'],
   trash: ['M4 7h16M10 11v6M14 11v6', 'M6 7l1 13h10l1-13M9 7V4h6v3'],
   close: ['M6 6l12 12M18 6 6 18'],
+  marker: ['M14 4l6 6-9 9H5v-6z', 'M12 6l6 6'],
+  highlighter: ['M9 15l-4 4h6l2-2', 'M9 15l8-8 3 3-8 8z'],
+  ink: ['M12 3l5 9-5 9-5-9z', 'M12 12v.01'],
+  charcoal: ['M5 19l3-1 11-11-2-2L6 16z', 'M3 21h.01M6.5 21.5h.01M2.5 17.5h.01'],
+  watercolor: ['M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z', 'M9 14a3 3 0 0 0 3 3'],
+  neon: ['M3 12h4l2-5 4 10 2-5h6'],
+  chalk: ['M4 16l9-9 4 4-9 9H4z', 'M13 7l2-2 4 4-2 2'],
+  picker: ['M14 4l6 6', 'M17 7 7 17l-3 1 1-3L15 5'],
+  duplicate: ['M8 8h12v12H8z', 'M4 16V4h12'],
+  cone: ['M12 3 5 18', 'M12 3l7 15', 'M5 18a7 2.5 0 0 0 14 0'],
+  plane: ['M3 16l6-7h12l-6 7z'],
+  export: ['M12 3v12', 'M7 8l5-5 5 5', 'M5 21h14'],
+  figure: ['M12 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4', 'M12 8v7M7 10.5h10M12 15l-3 6M12 15l3 6'],
+  chair: ['M7 3h10v8H7z', 'M5 11h14v3H5z', 'M6 14v7M18 14v7'],
+  sofa: ['M5 10V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3', 'M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z', 'M5 17v2M19 17v2'],
+  fox: ['M4 4l4 5h8l4-5-1 8-7 8-7-8z', 'M9.5 12h.01M14.5 12h.01'],
 };
-export const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme'], ['grab', 'Déplacer']];
-export const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre']];
+// pinceaux : k = épaisseur relative, seg = côtés du tube, alpha = transparence, glow = lumineux
+export const BRUSH_STYLES = {
+  pencil: { k: 0.35, seg: 5, rough: 1 },
+  brush: { k: 1, seg: 8, rough: 0.45 },
+  marker: { k: 1, seg: 4, rough: 0.8, flat: true },
+  highlighter: { k: 1.8, seg: 6, rough: 0.9, alpha: 0.45 },
+  ink: { k: 0.55, seg: 8, rough: 0.25, metal: 0.2 },
+  charcoal: { k: 0.8, seg: 4, rough: 1, flat: true, dark: 0.55 },
+  watercolor: { k: 1.5, seg: 10, rough: 0.9, alpha: 0.35 },
+  neon: { k: 0.8, seg: 8, glow: true },
+  chalk: { k: 0.9, seg: 5, rough: 1, flat: true, alpha: 0.85 },
+};
+export const BRUSH_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['marker', 'Feutre'], ['highlighter', 'Surligneur'],
+  ['ink', 'Plume'], ['charcoal', 'Fusain'], ['watercolor', 'Aquarelle'], ['neon', 'Néon'], ['chalk', 'Craie']];
+export const EDIT_TOOLS = [['fill', 'Peindre'], ['eraser', 'Gomme'], ['grab', 'Déplacer'], ['picker', 'Pipette'], ['duplicate', 'Dupliquer']];
+export const DRAW_TOOLS = [...BRUSH_TOOLS, ...EDIT_TOOLS];
+export const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre'], ['cone', 'Cône'], ['plane', 'Plan']];
 export const TOOL_LIST = [...DRAW_TOOLS, ...SHAPE_TOOLS];
-export const SHAPES = ['ruler', 'cube', 'sphere', 'cylinder'];
+export const SHAPES = SHAPE_TOOLS.map(t => t[0]);
+// modèles de référence, posés en transparence pour dessiner par-dessus (fichiers dans modeles/, crédits dans modeles/CREDITS.md)
+// [clé, nom, fichier, hauteur en mètres]
+export const MODELS = [['figure', 'Mannequin', 'RiggedFigure.glb', 1.75], ['chair', 'Chaise', 'ChairDamaskPurplegold.glb', 0.95],
+  ['sofa', 'Canapé', 'GlamVelvetSofa.glb', 0.85], ['fox', 'Renard', 'Fox.glb', 0.6]];
+export const MODEL_ALPHA = 0.35;
+// outils qui visent un dessin existant (le téléphone le choisit au rayon du doigt)
+export const PICK_TOOLS = ['grab', 'picker', 'duplicate'];
 
 // ---------- trait : tube construit au fil des points ----------
 
 class Stroke {
   constructor(color, radius, style = 'brush') {
-    this.r = radius; this.seg = style === 'brush' ? 8 : 5; this.max = 3000; this.rings = 0;
+    const S = BRUSH_STYLES[style] || BRUSH_STYLES.brush;
+    this.r = radius; this.seg = S.seg; this.max = 3000; this.rings = 0;
     this.pts = [];
     this.n = new THREE.Vector3();
     const seg = this.seg;
@@ -56,8 +97,12 @@ class Stroke {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
     g.setDrawRange(0, 0);
-    // crayon : trait fin et mat ; pinceau : tube rond et satiné
-    const m = new THREE.MeshStandardMaterial({ color, roughness: style === 'brush' ? 0.45 : 1, side: THREE.DoubleSide });
+    const alpha = (S.alpha ?? 1) * state.opacity;
+    const c = new THREE.Color(color);
+    if (S.dark) c.multiplyScalar(S.dark);
+    const see = { transparent: alpha < 1, opacity: alpha, depthWrite: alpha >= 1, side: THREE.DoubleSide };
+    const m = S.glow ? new THREE.MeshBasicMaterial({ color: c, ...see })
+      : new THREE.MeshStandardMaterial({ color: c, roughness: S.rough, metalness: S.metal || 0, flatShading: !!S.flat, ...see });
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.frustumCulled = false;
     this.mesh.userData = { kind: 'stroke', pts: this.pts, r: radius };
@@ -133,11 +178,57 @@ function makeFill(pts, color) {
   const v = new THREE.Vector3().crossVectors(n, u);
   const shape = new THREE.Shape(pts.map(p => { const d = p.clone().sub(c); return new THREE.Vector2(d.dot(u), d.dot(v)); }));
   const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide }));
+    new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide, transparent: state.opacity < 1, opacity: state.opacity }));
   mesh.position.copy(c);
   mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, v, n));
   mesh.userData.kind = 'fill';
   return mesh;
+}
+
+// ---------- modèles de référence ----------
+
+const gltf = new GLTFLoader();
+const modelCache = {};
+function loadModel(def) {
+  if (!modelCache[def[0]]) {
+    modelCache[def[0]] = gltf.loadAsync(new URL('modeles/' + def[2], import.meta.url).href).then(g => {
+      const s = g.scene;
+      s.updateMatrixWorld(true);
+      const size = new THREE.Box3().setFromObject(s).getSize(new THREE.Vector3());
+      s.scale.multiplyScalar(def[3] / Math.max(size.y, 1e-6));        // à la bonne hauteur
+      s.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(s), c = b.getCenter(new THREE.Vector3());
+      s.position.x -= c.x; s.position.z -= c.z; s.position.y -= b.min.y;   // centré, posé au sol
+      s.traverse(n => {
+        n.frustumCulled = false;
+        if (!n.material) return;
+        const see = m => { const k = m.clone(); k.transparent = true; k.opacity = MODEL_ALPHA; k.depthWrite = false; return k; };
+        n.material = Array.isArray(n.material) ? n.material.map(see) : see(n.material);
+      });
+      const wrap = new THREE.Group();
+      wrap.add(s);
+      return wrap;
+    }).catch(e => { delete modelCache[def[0]]; throw e; });
+  }
+  return modelCache[def[0]];
+}
+
+// pose le modèle `key` au point `at` (monde), les pieds à floorY, tourné vers yaw ; s'annule comme le reste
+export async function placeModel(key, at, floorY, yaw) {
+  const def = MODELS.find(m => m[0] === key);
+  if (!def) return null;
+  flash('Chargement du modèle…');
+  let base;
+  try { base = await loadModel(def); } catch { flash('Modèle introuvable'); return null; }
+  const obj = cloneSkinned(base);
+  obj.userData = { kind: 'model', model: key };
+  obj.position.copy(toLocal(new THREE.Vector3(at.x, floorY ?? at.y, at.z)));
+  obj.scale.setScalar(1 / zs());
+  const inv = drawing.getWorldQuaternion(new THREE.Quaternion()).invert();
+  obj.quaternion.copy(inv).multiply(new THREE.Quaternion().setFromAxisAngle(Y, yaw));
+  addObj(obj);
+  flash(`${def[1]} posé : dessine par-dessus`);
+  return obj;
 }
 
 // ---------- formes, règle, étiquettes ----------
@@ -146,16 +237,21 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_EDGES = new THREE.EdgesGeometry(UNIT_BOX);
 export const UNIT_SPHERE = new THREE.SphereGeometry(1, 32, 16);
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 32);
+const UNIT_CONE = new THREE.ConeGeometry(1, 1, 32);
 const UNIT_ROD = new THREE.CylinderGeometry(1, 1, 1, 12);
 export const Y = new THREE.Vector3(0, 1, 0);
 
-const mat = (color, wire = false) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, wireframe: wire });
+const mat = (color, wire = false) => new THREE.MeshStandardMaterial({
+  color, roughness: 0.5, wireframe: wire, transparent: state.opacity < 1, opacity: state.opacity,
+});
 
 function createShape(type) {
   let obj;
-  if (type === 'cube' && state.wire) obj = new THREE.LineSegments(UNIT_EDGES, new THREE.LineBasicMaterial({ color: state.color }));
-  else if (type === 'cube') obj = new THREE.Mesh(UNIT_BOX, mat(state.color));
+  const box = type === 'cube' || type === 'plane';
+  if (box && state.wire) obj = new THREE.LineSegments(UNIT_EDGES, new THREE.LineBasicMaterial({ color: state.color }));
+  else if (box) obj = new THREE.Mesh(UNIT_BOX, mat(state.color));
   else if (type === 'sphere') obj = new THREE.Mesh(UNIT_SPHERE, mat(state.color, state.wire));
+  else if (type === 'cone') obj = new THREE.Mesh(UNIT_CONE, mat(state.color, state.wire));
   else obj = new THREE.Mesh(UNIT_CYL, mat(state.color, state.wire));
   obj.userData.kind = type;
   return obj;
@@ -170,6 +266,16 @@ function updateShape(obj, type, a, b) {
     obj.position.addVectors(a, b).multiplyScalar(0.5);
     obj.scale.set(Math.max(m, Math.abs(b.x - a.x)), Math.max(m, Math.abs(b.y - a.y)), Math.max(m, Math.abs(b.z - a.z)));
     return `${cm(obj.scale.x)} × ${cm(obj.scale.y)} × ${cm(obj.scale.z)} cm`;
+  }
+  if (type === 'plane') {
+    // plan : rectangle entre les deux coins, épaisseur 2 mm sur l'axe le moins étiré
+    obj.position.addVectors(a, b).multiplyScalar(0.5);
+    const d = [Math.abs(b.x - a.x), Math.abs(b.y - a.y), Math.abs(b.z - a.z)];
+    const thin = d.indexOf(Math.min(...d));
+    const big = d.filter((_, i) => i !== thin);
+    const s = d.map((v, i) => i === thin ? 0.002 / zs() : Math.max(m, v));
+    obj.scale.set(s[0], s[1], s[2]);
+    return `${cm(big[0])} × ${cm(big[1])} cm`;
   }
   if (type === 'sphere') {
     const r = Math.max(m, a.distanceTo(b));
@@ -301,9 +407,25 @@ export function begin(pw, pick = null) {
     const obj = pick || hitTest(pw, p);
     if (obj) action = { tool, grab: obj, last: p.clone(), from: obj.position.clone() };
     else { action = { tool }; flash('Rien à attraper ici'); }
-  } else if (tool === 'brush' || tool === 'pencil' || tool === 'fill') {
-    const r = tool === 'brush' ? radius() : tool === 'pencil' ? Math.max(0.0012, radius() * 0.35) : 0.0015;
-    const s = new Stroke(state.color, r / k, tool === 'brush' ? 'brush' : 'pencil');
+  } else if (tool === 'duplicate') {
+    // la copie part du même endroit et suit la main ; on la pose en relâchant
+    const obj = pick || hitTest(pw, p);
+    if (obj) {
+      const c = obj.userData.kind === 'model' ? cloneSkinned(obj) : obj.clone();
+      c.userData = { ...obj.userData };
+      drawing.add(c);
+      action = { tool, grab: c, last: p.clone(), from: c.position.clone() };
+    } else { action = { tool }; flash('Rien à dupliquer ici'); }
+  } else if (tool === 'picker') {
+    action = { tool };
+    const obj = pick || hitTest(pw, p);
+    let m = null;
+    if (obj) obj.traverse(n => { if (!m && n.material && n.material.color) m = n.material; });
+    if (m) { state.color = '#' + m.color.getHexString(); flash('Couleur prise'); }
+    else flash('Vise un dessin pour prendre sa couleur');
+  } else if (BRUSH_STYLES[tool] || tool === 'fill') {
+    const r = tool === 'fill' ? 0.0015 : Math.max(0.0012, radius() * BRUSH_STYLES[tool].k);
+    const s = new Stroke(state.color, r / k, tool === 'fill' ? 'pencil' : tool);
     drawing.add(s.mesh);
     s.add(p);
     action = { tool, stroke: s, color: state.color };
@@ -337,7 +459,7 @@ export function begin(pw, pick = null) {
 export function move(pw) {
   if (!action) return;
   const t = action.tool, p = toLocal(pw);
-  if (t === 'grab') {
+  if (t === 'grab' || t === 'duplicate') {
     if (action.grab) { action.grab.position.add(p.clone().sub(action.last)); action.last.copy(p); }
   } else if (action.stroke) action.stroke.add(p);
   else if (t === 'eraser') erase(pw);
@@ -360,6 +482,10 @@ export function end() {
   if (t === 'grab') {
     const o = action.grab;
     if (o && o.position.distanceTo(action.from) > 0.002) record({ type: 'move', objs: [o], from: action.from, to: o.position.clone() });
+  } else if (t === 'duplicate') {
+    if (action.grab) record({ type: 'add', objs: [action.grab] });
+  } else if (t === 'picker') {
+    // rien à garder
   } else if (t === 'fill') {
     drawing.remove(action.stroke.mesh);
     const m = makeFill(action.stroke.pts, action.color);
@@ -383,6 +509,7 @@ export function end() {
 export function cancel() {
   if (!action) return;
   if (action.tool === 'grab') { if (action.grab) action.grab.position.copy(action.from); action = null; return; }
+  if (action.tool === 'duplicate' && action.grab) drawing.remove(action.grab);
   if (action.stroke) drawing.remove(action.stroke.mesh);
   if (action.g) drawing.remove(action.g);
   if (action.obj) drawing.remove(action.obj);
@@ -403,6 +530,17 @@ export const HINTS = {
   sphere: 'Pince au centre de la sphère',
   cylinder: 'Pince au centre de la base',
   grab: 'Pince un dessin pour l\'attraper',
+  marker: 'Pince pour dessiner',
+  highlighter: 'Pince pour surligner',
+  ink: 'Pince pour dessiner',
+  charcoal: 'Pince pour dessiner',
+  watercolor: 'Pince pour peindre',
+  neon: 'Pince pour dessiner en lumière',
+  chalk: 'Pince pour dessiner',
+  picker: 'Pince un dessin pour prendre sa couleur',
+  duplicate: 'Pince un dessin, tire la copie où tu veux',
+  cone: 'Pince au centre de la base',
+  plane: 'Pince à un coin du plan',
 };
 
 // consigne liée à l'outil : quoi faire maintenant (vide si rien à dire)
@@ -412,9 +550,9 @@ export function toolHint() {
     if (t === 'fill') return 'Fais le tour, relâche pour remplir';
     if (t === 'ruler') return 'Tire, relâche pour poser';
     if (SHAPES.includes(t)) return 'Garde pincé, écarte, relâche pour poser';
-    if (t === 'grab') return action.grab ? 'Emmène-le où tu veux, relâche pour le poser' : '';
+    if (t === 'grab' || t === 'duplicate') return action.grab ? 'Emmène-le où tu veux, relâche pour le poser' : '';
     return '';
   }
-  if (performance.now() - toolChangedAt < 4000 || t === 'fill' || t === 'grab' || SHAPES.includes(t)) return HINTS[t];
+  if (performance.now() - toolChangedAt < 4000 || t === 'fill' || PICK_TOOLS.includes(t) || SHAPES.includes(t)) return HINTS[t];
   return '';
 }

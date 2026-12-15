@@ -1,8 +1,9 @@
 // Main Levée VR • dessin 3D dans l'espace avec un casque VR (three.js + WebXR)
 //
 // Main droite (ou manette droite) : pincer / gâchette = utiliser l'outil.
-// Main gauche : tourne la paume vers toi (montre l'intérieur du poignet) = la palette s'ouvre au-dessus.
-//   On touche ses boutons avec l'index droit. Pincer la barre du haut et tirer = poser la palette dans l'espace.
+// Main gauche : tourne la paume vers toi (montre l'intérieur du poignet) = une petite barre apparaît au-dessus :
+//   Couleur, Pinceaux, Outils, Formes (un seul petit menu ouvert à la fois), Annuler, Rétablir.
+//   On touche avec l'index droit ; on glisse le doigt sur les curseurs. Pincer la poignée du menu = le poser dans l'espace.
 // Navigation : main gauche pincée = attraper le dessin et le déplacer (plus vite que la main),
 //   les deux mains pincées = écarter pour agrandir, rapprocher pour réduire, tourner autour.
 // Annuler : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X).
@@ -12,10 +13,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
-  COLORS, SIZES, state, drawing, toLocal, zs, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, TOOL_LIST, SHAPES,
+  state, drawing, zs, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
-  setTool, flashMsg, toolHint,
+  setTool, flashMsg, flash, toolHint,
 } from './core3d.js';
 
 
@@ -145,40 +147,99 @@ function palmFacing(left) {
   return _n.dot(_h.subVectors(head, left.wrist).normalize());
 }
 
-// ---------- palette (canvas sur un plan) ----------
+// ---------- palette : petite barre au poignet + un seul petit menu ouvert (maquette Figma « Menu compact V3 ») ----------
 
-// Même palette que la version ordinateur.
 const ICON2D = Object.fromEntries(Object.entries(ICON_PATHS).map(([k, ds]) => [k, ds.map(d => new Path2D(d))]));
-const UI = { paper: '#fbf9f4', ink: '#151515', muted: '#8a857a', line: '#e6e0d3', soft: '#efeadf', red: '#e5484d', accent: '#1d3cff' };
+const UI = { white: '#ffffff', ink: '#151515', muted: '#78746c', line: '#e6e0d3', soft: '#f4f2ed', hover: '#e9e5dc', sel: '#eef1ff', blue: '#1d3cff', red: '#e5484d' };
+const PAL = ['#ffffff', '#a8a29e', '#1f1f1f', '#ef4444', '#f472b6', '#fb923c', '#facc15', '#4ade80', '#16a34a',
+  '#2dd4bf', '#38bdf8', '#1d3cff', '#a78bfa', '#7c3aed', '#d946ef', '#fca5a5', '#fdba74', '#78350f'];
+const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes']];
+const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube' };
+const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes' };
+const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size']);
+const R_MIN = 0.001, R_MAX = 0.025;                     // taille du trait : rayon de 1 à 25 mm
 
-// mise en page en pixels du canvas (2x la version ordi)
-const CW = 720, PAD = 32, PANEL_H = 888, CH = 1016;
-const BUTTONS = [];      // {kind, val, label, x, y, w, h, panel}
-const SECTIONS = [];     // {title, y}
-(function layout() {
-  const inner = CW - PAD * 2;
-  const row = (items, y, h, gap = 12) => {
-    const tot = items.reduce((s, it) => s + (it.flex || 1), 0);
-    let x = PAD;
-    const unit = (inner - gap * (items.length - 1)) / tot;
-    items.forEach(it => { const w = unit * (it.flex || 1); BUTTONS.push({ ...it, x, y, w, h, panel: true }); x += w + gap; });
+// canvas en pixels (2x la maquette) : le menu en haut, la barre en bas, au plus près du poignet
+const CW = 720, CH = 1000, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
+const DOCK_H = 136, DOCK_Y = CH - DOCK_H - 6, GAP = 20;
+let tab = null, BUTTONS = [], PANEL = null, DOCK = null;
+
+// couleur courante en teinte / saturation / luminosité (pour le carré et la barre de teinte)
+function hexToHsv(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+  let h = 0;
+  if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; if (h < 0) h += 1; }
+  return { h, s: mx ? d / mx : 0, v: mx };
+}
+function hsvToHex({ h, s, v }) {
+  const f = n => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+}
+const hsv = hexToHsv(state.color);
+let shownColor = state.color;
+const rgbOf = hex => { const n = parseInt(hex.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
+const toolLabel = t => (TOOL_LIST.find(x => x[0] === t) || ['', ''])[1];
+
+function layout() {
+  BUTTONS = [];
+  // barre : 4 onglets | annuler, rétablir
+  let x = MX + 12;
+  const ty = DOCK_Y + 12, th = DOCK_H - 24, tw = 112;
+  for (const [v, l] of TABS) { BUTTONS.push({ kind: 'tab', val: v, label: l, x, y: ty, w: tw, h: th }); x += tw + 8; }
+  const sepX = x + 6;
+  x += 20;
+  BUTTONS.push({ kind: 'undo', x, y: ty, w: 84, h: th }); x += 92;
+  BUTTONS.push({ kind: 'redo', x, y: ty, w: 84, h: th }); x += 84;
+  DOCK = { x: MX, y: DOCK_Y, w: x + 12 - MX, h: DOCK_H, sepX };
+  PANEL = null;
+  if (!tab) return;
+
+  // contenu du menu ouvert, empilé depuis y = 0 puis posé juste au-dessus de la barre
+  const items = [], x0 = MX + PP;
+  const add = o => { items.push(o); return o; };
+  add({ kind: 'header', x: MX, y: 0, w: PW, h: 72 });
+  let y = 72;
+  const tiles = list => {
+    list.forEach(([v, l], i) => add({ kind: 'tool', val: v, label: l, x: x0 + (i % 4) * 168, y: y + Math.floor(i / 4) * 144, w: 152, h: 128 }));
+    y += Math.ceil(list.length / 4) * 144 + 4;
   };
-  BUTTONS.push({ kind: 'grip', x: 0, y: 0, w: CW - PAD - 72, h: 84, panel: true });   // barre pour déplacer
-  BUTTONS.push({ kind: 'close', x: CW - PAD - 56, y: 16, w: 56, h: 56, panel: true });
-  SECTIONS.push({ title: 'DESSIN', y: 104 });
-  row(DRAW_TOOLS.map(([v, l]) => ({ kind: 'tool', val: v, label: l })), 140, 116, 8);
-  SECTIONS.push({ title: 'FORMES', y: 280 });
-  row(SHAPE_TOOLS.map(([v, l]) => ({ kind: 'tool', val: v, label: l })), 316, 116, 8);
-  SECTIONS.push({ title: 'COULEUR', y: 456 });
-  const d = 64, g = (inner - d * 8) / 7;
-  COLORS.forEach((c, i) => BUTTONS.push({ kind: 'color', val: c, x: PAD + i * (d + g), y: 492, w: d, h: d, panel: true }));
-  SECTIONS.push({ title: 'ÉPAISSEUR', y: 580 });
-  row([{ kind: 'size', val: 'S' }, { kind: 'size', val: 'M' }, { kind: 'size', val: 'L' }, { kind: 'wire', flex: 1.4 }], 616, 92);
-  SECTIONS.push({ title: 'ACTIONS', note: 'pouce + majeur = annuler', y: 732 });
-  row([{ kind: 'undo', label: 'Annuler' }, { kind: 'redo', label: 'Rétablir' }, { kind: 'clear', label: 'Vider' }], 768, 88, 12);
-  // pastille repliée, sous la palette (au plus près du poignet)
-  BUTTONS.push({ kind: 'chip', x: 0, y: CH - 112, w: 460, h: 104, panel: false });
-})();
+  const slider = (kind, label) => { add({ kind, label, x: x0 + 128, y, w: IN - 128 - 100, h: 44 }); y += 64; };
+  if (tab === 'color') {
+    add({ kind: 'sv', x: x0, y, w: IN, h: 290 }); y += 310;
+    slider('hue', 'TEINTE');
+    slider('alpha', 'OPACITÉ');
+    const unit = (IN - 64 - 48) / 4.6;
+    let fx = x0;
+    ['R', 'V', 'B'].forEach((n, i) => { add({ kind: 'rgb', val: i, label: n, x: fx, y, w: unit, h: 64 }); fx += unit + 12; });
+    add({ kind: 'hex', x: fx, y, w: unit * 1.6, h: 64 }); fx += unit * 1.6 + 12;
+    add({ kind: 'tool', val: 'picker', iconOnly: true, x: fx, y, w: 64, h: 64 });
+    y += 84;
+    PAL.forEach((c, i) => add({ kind: 'color', val: c, x: x0 + (i % 9) * 74, y: y + Math.floor(i / 9) * 74, w: 64, h: 64 }));
+    y += 2 * 74 + 10;
+  } else if (tab === 'brush') {
+    tiles(BRUSH_TOOLS);
+    slider('size', 'TAILLE');
+    slider('alpha', 'OPACITÉ');
+  } else if (tab === 'tools') {
+    tiles(EDIT_TOOLS);
+    const w = (IN - 12) / 2;
+    add({ kind: 'clear', label: 'Vider', x: x0, y, w, h: 76 });
+    add({ kind: 'export', label: 'Exporter', x: x0 + w + 12, y, w, h: 76 });
+    y += 96;
+  } else {
+    tiles(SHAPE_TOOLS);
+    add({ kind: 'wire', x: x0, y, w: IN, h: 76 });
+    y += 96;
+    add({ kind: 'label', label: 'MODÈLES', note: 'transparents, dessine par-dessus', x: x0, y, w: IN, h: 40 });
+    y += 52;
+    MODELS.forEach(([v, l], i) => add({ kind: 'model', val: v, label: l, x: x0 + i * 168, y, w: 152, h: 128 }));
+    y += 148;
+  }
+  const top = DOCK_Y - GAP - y;
+  for (const o of items) { o.y += top; BUTTONS.push(o); }
+  PANEL = { x: MX, y: top, w: PW, h: y };
+}
 
 const MENU_W = 0.2, MENU_H = MENU_W * CH / CW;
 const menuCanvas = document.createElement('canvas');
@@ -197,6 +258,7 @@ let hover = null, lastPoke = 0, clearArmed = 0, menuOpen = false, openT = 0;
 let pinned = false, drag = null, handMode = false;
 
 function drawIcon(g, name, cx, cy, size, color) {
+  if (!ICON2D[name]) return;
   g.save();
   g.translate(cx - size / 2, cy - size / 2);
   g.scale(size / 24, size / 24);
@@ -205,133 +267,211 @@ function drawIcon(g, name, cx, cy, size, color) {
   g.restore();
 }
 
+function sliderValue(kind) {
+  if (kind === 'hue') return hsv.h;
+  if (kind === 'alpha') return state.opacity;
+  return (radius() - R_MIN) / (R_MAX - R_MIN);
+}
+function sliderText(kind) {
+  if (kind === 'hue') return Math.round(hsv.h * 360) + '°';
+  if (kind === 'alpha') return Math.round(state.opacity * 100) + ' %';
+  return (radius() * 2000).toFixed(0).replace('.', ',') + ' mm';
+}
+
 function drawMenu() {
   const g = menuCanvas.getContext('2d');
   g.clearRect(0, 0, CW, CH);
   g.textBaseline = 'middle';
-  const toolName = TOOL_LIST.find(t => t[0] === state.tool)[1];
+  const rr = (x, y, w, h, r, fill, stroke, lw = 2) => {
+    g.beginPath(); g.roundRect(x, y, w, h, r);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+  };
+  const txt = (s, x, y, font, color, align = 'left') => { g.font = font; g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
 
-  if (menuOpen) {
-    // effet d'ouverture : la palette monte depuis la pastille
-    const k = Math.min(1, (performance.now() - openT) / 220), e = 1 - Math.pow(1 - k, 3);
+  // menu ouvert : il monte depuis la barre
+  if (PANEL) {
+    const k = Math.min(1, (performance.now() - openT) / 200), e = 1 - Math.pow(1 - k, 3);
     g.save();
     g.globalAlpha = e;
-    g.translate(0, (1 - e) * 24);
-    g.fillStyle = UI.paper;
-    g.beginPath(); g.roundRect(0, 0, CW, PANEL_H, 40); g.fill();
-    g.textAlign = 'left';
-    for (const s of SECTIONS) {
-      g.fillStyle = UI.line; g.fillRect(PAD, s.y - 16, CW - PAD * 2, 2);
-      g.fillStyle = UI.muted; g.font = '600 22px ui-monospace, monospace';
-      g.fillText(s.title, PAD, s.y + 12);
-      if (s.note) { g.textAlign = 'right'; g.font = '500 22px system-ui'; g.fillText(s.note, CW - PAD, s.y + 12); g.textAlign = 'left'; }
-    }
+    g.translate(0, (1 - e) * 20);
+    rr(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 44, UI.white, UI.line);
     for (const b of BUTTONS) {
-      if (!b.panel) continue;
-      const on = (b.kind === 'tool' && state.tool === b.val) || (b.kind === 'color' && state.color === b.val)
-        || (b.kind === 'size' && state.size === b.val);
-      const isHover = hover === b;
-      const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-      if (b.kind === 'grip') {
+      if (b.kind === 'tab' || b.kind === 'undo' || b.kind === 'redo') continue;
+      const isHover = hover === b, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      if (b.kind === 'header') {
         const active = isHover || drag;
-        if (active) { g.fillStyle = UI.soft; g.beginPath(); g.roundRect(12, 12, b.w - 12, b.h - 16, 24); g.fill(); }
-        g.fillStyle = active ? UI.ink : UI.line;
-        g.beginPath(); g.roundRect(PAD + 4, cy - 6, active ? 72 : 56, 12, 6); g.fill();
-        g.fillStyle = UI.muted; g.font = '600 22px ui-monospace, monospace';
-        g.fillText('PALETTE', PAD + 96, cy + 2);
-        continue;
-      }
-      if (b.kind === 'color') {
-        if (on) { g.fillStyle = UI.ink; g.beginPath(); g.arc(cx, cy, b.w / 2 + 8, 0, 7); g.fill();
-          g.fillStyle = UI.paper; g.beginPath(); g.arc(cx, cy, b.w / 2 + 4, 0, 7); g.fill(); }
-        g.fillStyle = b.val; g.beginPath(); g.arc(cx, cy, b.w / 2 * (isHover ? 1.08 : 1), 0, 7); g.fill();
-        g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 3; g.stroke();
-        continue;
-      }
-      let bg = 'transparent', fg = UI.ink;
-      if (['wire', 'undo', 'redo', 'clear', 'close'].includes(b.kind)) bg = UI.soft;
-      if (isHover) bg = '#e4ddcd';
-      if (on) { bg = UI.ink; fg = UI.paper; }
-      if (b.kind === 'clear' && clearArmed) { bg = UI.red; fg = '#fff'; }
-      g.fillStyle = bg;
-      g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, b.kind === 'close' ? b.h / 2 : 24); g.fill();
-      g.fillStyle = fg; g.textAlign = 'center';
-      if (b.kind === 'tool') {
-        drawIcon(g, b.val, cx, cy - 16, 44, fg);
-        g.font = '600 21px system-ui'; g.fillText(b.label, cx, cy + 32);
-      } else if (b.kind === 'size') {
-        g.beginPath(); g.arc(cx, cy, { S: 6, M: 11, L: 18 }[b.val], 0, 7); g.fill();
+        rr(cx - 36, b.y + 12, 72, 8, 4, active ? UI.ink : UI.line);          // poignée : pincer pour poser le menu
+        const meta = tab === 'color' ? state.color.toUpperCase()
+          : tab === 'brush' ? `${BRUSH_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : 'Pinceau'} • ${sliderText('size')}`
+          : tab === 'tools' ? (EDIT_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : '')
+          : state.wire ? 'Fil de fer' : 'Plein';
+        txt(TITLES[tab], b.x + 28, b.y + 46, '600 28px system-ui', UI.ink);
+        txt(meta, b.x + b.w - 28, b.y + 46, '500 24px system-ui', UI.muted, 'right');
+      } else if (b.kind === 'label') {
+        txt(b.label, b.x, cy, '500 22px ui-monospace, monospace', UI.muted);
+        txt(b.note, b.x + b.w, cy, '500 22px system-ui', UI.muted, 'right');
+      } else if (b.kind === 'tool' || b.kind === 'model') {
+        const on = b.kind === 'tool' && state.tool === b.val;
+        rr(b.x, b.y, b.w, b.h, b.iconOnly ? 20 : 28, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        if (b.iconOnly) drawIcon(g, b.val, cx, cy, 34, UI.ink);
+        else {
+          drawIcon(g, b.val, cx, cy - 16, 44, on ? UI.blue : UI.ink);
+          txt(b.label, cx, cy + 36, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : UI.ink, 'center');
+        }
+      } else if (b.kind === 'sv') {
+        g.save();
+        g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 28); g.clip();
+        g.fillStyle = hsvToHex({ h: hsv.h, s: 1, v: 1 }); g.fillRect(b.x, b.y, b.w, b.h);
+        let gr = g.createLinearGradient(b.x, 0, b.x + b.w, 0);
+        gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr; g.fillRect(b.x, b.y, b.w, b.h);
+        gr = g.createLinearGradient(0, b.y, 0, b.y + b.h);
+        gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000');
+        g.fillStyle = gr; g.fillRect(b.x, b.y, b.w, b.h);
+        g.restore();
+        const px = b.x + hsv.s * b.w, py = b.y + (1 - hsv.v) * b.h;
+        g.beginPath(); g.arc(px, py, 22, 0, 7); g.fillStyle = state.color; g.fill();
+        g.lineWidth = 6; g.strokeStyle = '#fff'; g.stroke();
+      } else if (SLIDERS.has(b.kind)) {
+        txt(b.label, b.x - 128, cy, '500 22px ui-monospace, monospace', UI.muted);
+        txt(sliderText(b.kind), b.x + b.w + 100, cy, '600 24px system-ui', UI.ink, 'right');
+        const gr = g.createLinearGradient(b.x, 0, b.x + b.w, 0);
+        if (b.kind === 'hue') ['#f00', '#ff0', '#0f0', '#0ff', '#00f', '#f0f', '#f00'].forEach((c, i) => gr.addColorStop(i / 6, c));
+        else if (b.kind === 'alpha') { gr.addColorStop(0, 'rgba(21,21,21,0.05)'); gr.addColorStop(1, state.color); }
+        else { gr.addColorStop(0, UI.line); gr.addColorStop(1, '#c8c3b9'); }
+        rr(b.x, cy - 10, b.w, 20, 10, gr, 'rgba(0,0,0,0.06)');
+        const tx = b.x + Math.max(0, Math.min(1, sliderValue(b.kind))) * b.w;
+        g.beginPath(); g.arc(tx, cy, 20, 0, 7); g.fillStyle = '#fff'; g.fill();
+        g.lineWidth = 3; g.strokeStyle = isHover ? UI.blue : 'rgba(0,0,0,0.2)'; g.stroke();
+      } else if (b.kind === 'rgb' || b.kind === 'hex') {
+        rr(b.x, b.y, b.w, b.h, 20, UI.soft);
+        if (b.kind === 'rgb') {
+          txt(b.label, b.x + 18, cy, '500 22px ui-monospace, monospace', UI.muted);
+          txt(String(rgbOf(state.color)[b.val]), b.x + b.w - 16, cy, '500 24px ui-monospace, monospace', UI.ink, 'right');
+        } else txt(state.color.toUpperCase(), cx, cy, '500 24px ui-monospace, monospace', UI.ink, 'center');
+      } else if (b.kind === 'color') {
+        const on = state.color.toLowerCase() === b.val;
+        rr(b.x, b.y, b.w, b.h, 18, b.val, on ? UI.blue : 'rgba(0,0,0,0.1)', on ? 6 : 2);
+        if (isHover && !on) rr(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 22, null, UI.ink, 3);
       } else if (b.kind === 'wire') {
-        g.font = '600 26px system-ui'; g.fillText(state.wire ? 'Fil de fer' : 'Plein', cx, cy);
-      } else if (b.kind === 'close') {
-        drawIcon(g, 'close', cx, cy, 28, fg);
+        rr(b.x, b.y, b.w, b.h, 24, UI.soft);
+        const half = (b.w - 12) / 2;
+        rr(b.x + 6 + (state.wire ? half : 0), b.y + 6, half, b.h - 12, 18, UI.white);
+        txt('Plein', b.x + 6 + half / 2, cy, `${state.wire ? 500 : 600} 24px system-ui`, state.wire ? UI.muted : UI.ink, 'center');
+        txt('Fil de fer', b.x + 6 + half * 1.5, cy, `${state.wire ? 600 : 500} 24px system-ui`, state.wire ? UI.ink : UI.muted, 'center');
       } else {
-        const text = b.kind === 'clear' && clearArmed ? 'Sûr ?' : b.label;
-        g.font = '600 24px system-ui';
+        // vider / exporter
+        const armed = b.kind === 'clear' && clearArmed;
+        rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : isHover ? UI.hover : UI.soft);
+        const text = armed ? 'Sûr ? Touche encore' : b.label, fg = armed ? '#fff' : UI.ink;
+        g.font = '500 24px system-ui';
         const tw = g.measureText(text).width;
-        drawIcon(g, b.kind === 'clear' ? 'trash' : b.kind, cx - tw / 2 - 6, cy, 32, fg);
-        g.textAlign = 'left'; g.fillText(text, cx - tw / 2 + 18, cy);
+        drawIcon(g, b.kind === 'clear' ? 'trash' : 'export', cx - tw / 2 - 8, cy, 30, fg);
+        txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg);
       }
-      g.textAlign = 'left';
     }
     g.restore();
   }
 
-  // pastille : outil + couleur + taille
-  const c = BUTTONS.find(b => b.kind === 'chip');
-  g.fillStyle = UI.paper;
-  g.beginPath(); g.roundRect(c.x, c.y, c.w, c.h, c.h / 2); g.fill();
-  if (hover === c) { g.strokeStyle = UI.accent; g.lineWidth = 6; g.stroke(); }
-  const r = 36, cy = c.y + c.h / 2;
-  g.fillStyle = UI.ink; g.beginPath(); g.arc(c.x + 16 + r, cy, r, 0, 7); g.fill();
-  drawIcon(g, state.tool, c.x + 16 + r, cy, 40, UI.paper);
-  g.fillStyle = UI.ink; g.textAlign = 'left'; g.font = '600 32px system-ui';
-  g.fillText(toolName, c.x + 108, cy);
-  const x = c.x + 108 + g.measureText(toolName).width + 22;
-  g.fillStyle = state.color; g.beginPath(); g.arc(x + 16, cy, 16, 0, 7); g.fill();
-  g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 3; g.stroke();
-  g.fillStyle = UI.ink; g.fillText(state.size, x + 44, cy);
+  // barre : toujours là quand la palette est visible
+  rr(DOCK.x, DOCK.y, DOCK.w, DOCK.h, 44, UI.white, UI.line);
+  g.fillStyle = UI.line; g.fillRect(DOCK.sepX, DOCK.y + 32, 2, DOCK.h - 64);
+  for (const b of BUTTONS) {
+    if (b.kind !== 'tab' && b.kind !== 'undo' && b.kind !== 'redo') continue;
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, on = b.kind === 'tab' && tab === b.val;
+    if (on || hover === b) rr(b.x, b.y, b.w, b.h, 32, on ? UI.sel : UI.hover);
+    if (b.kind !== 'tab') { drawIcon(g, b.kind, cx, cy, 40, UI.ink); continue; }
+    if (b.val === 'color') {
+      g.beginPath(); g.arc(cx, cy - 14, 22, 0, 7); g.fillStyle = state.color; g.fill();
+      g.lineWidth = 2; g.strokeStyle = 'rgba(0,0,0,0.15)'; g.stroke();
+    } else drawIcon(g, TAB_ICON[b.val], cx, cy - 14, 44, on ? UI.blue : UI.ink);
+    txt(b.label, cx, cy + 34, `${on ? 600 : 500} 20px system-ui`, on ? UI.blue : UI.ink, 'center');
+  }
   menuTex.needsUpdate = true;
 }
+layout();
 drawMenu();
 
-// renvoie {near, btn, at} pour un point du monde
-//   btn : bouton touché (doigt collé au plan), at : bouton visé à quelques cm (pour attraper la barre)
+// renvoie {near, btn, at, px, py} pour un point du monde
+//   btn : bouton touché (doigt collé au plan), at : bouton visé à quelques cm (pour attraper la poignée)
 function menuHit(p) {
   if (!menu.visible) return { near: false, btn: null, at: null };
   const l = menu.worldToLocal(p.clone());
   const px = (l.x + MENU_W / 2) / MENU_W * CW, py = (MENU_H / 2 - l.y) / MENU_H * CH;
-  const at = BUTTONS.find(b => (b.panel ? menuOpen : true) && px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) || null;
-  const overPanel = menuOpen && px >= 0 && px <= CW && py >= 0 && py <= PANEL_H;
-  const near = (overPanel || !!at) && Math.abs(l.z) < 0.06;
-  return { near, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
+  const inside = r => r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+  const at = BUTTONS.find(inside) || null;
+  const near = (inside(PANEL) || inside(DOCK)) && Math.abs(l.z) < 0.06;
+  return { near, px, py, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
+}
+
+function setTab(v) {
+  tab = v;
+  openT = performance.now();
+  clearArmed = 0;
+  layout();
+  drawMenu();
+}
+
+// aperçu sans casque : vr.html?apercu=color (ou brush, tools, shapes) affiche la palette à plat
+const apercu = new URLSearchParams(location.search).get('apercu');
+if (apercu !== null) {
+  menuCanvas.style.cssText = 'position:fixed;right:0;top:0;height:100vh;z-index:9;background:#d9d6cf';
+  addEventListener('DOMContentLoaded', () => document.body.appendChild(menuCanvas));
+  if (document.body) document.body.appendChild(menuCanvas);
+  if (apercu) { setTab(apercu); setTimeout(drawMenu, 300); }
 }
 
 function toggleMenu(open = !menuOpen) {
-  if (open !== menuOpen) openT = performance.now();
   menuOpen = open;
+  if (!open) { tab = null; layout(); }
   clearArmed = 0;
   drawMenu();
 }
 
+// curseurs : on règle en glissant le doigt dessus
+function slide(b, px, py) {
+  const t = Math.max(0, Math.min(1, (px - b.x) / b.w));
+  if (b.kind === 'sv') { hsv.s = t; hsv.v = 1 - Math.max(0, Math.min(1, (py - b.y) / b.h)); state.color = hsvToHex(hsv); }
+  else if (b.kind === 'hue') { hsv.h = Math.min(t, 0.999); state.color = hsvToHex(hsv); }
+  else if (b.kind === 'alpha') state.opacity = Math.max(0.05, Math.round(t * 20) / 20);
+  else state.r = R_MIN + t * (R_MAX - R_MIN);
+  shownColor = state.color;
+}
+
+function exportScene() {
+  new GLTFExporter().parse(drawing, glb => {
+    const url = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'main-levee.glb'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    flash('Exporté : main-levee.glb');
+  }, () => flash('Export impossible'), { binary: true });
+}
+
 function pressButton(b) {
   const { kind, val } = b;
-  if (kind === 'grip') return;
   if (kind !== 'clear') clearArmed = 0;
-  if (kind === 'chip') {
-    if (pinned) { pinned = false; toggleMenu(false); }      // palette posée : la pastille la renvoie au poignet
-    else if (!handMode) toggleMenu();                        // manettes : la pastille ouvre / ferme
-  }
-  if (kind === 'close') { pinned = false; palmShut = true; toggleMenu(false); }
+  if (kind === 'header') { if (pinned && !handMode) { pinned = false; toggleMenu(false); } return; }   // manettes : toucher la poignée renvoie le menu au poignet
+  if (kind === 'tab') { setTab(tab === val ? null : val); return; }
   if (kind === 'tool') {
     setTool(val);
-    if (!pinned) { palmShut = true; toggleMenu(false); }     // choisir un outil referme la palette
+    if (!pinned) { tab = null; layout(); }            // choisir un outil referme le petit menu, la barre reste
   }
-  if (kind === 'color') state.color = val;
-  if (kind === 'size') state.size = val;
+  if (kind === 'model') {
+    // posé au sol, à 1,2 m devant soi, tourné vers soi
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+    d.y = 0;
+    if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+    const at = head.clone().addScaledVector(d.normalize(), 1.2);
+    placeModel(val, at, 0, Math.atan2(head.x - at.x, head.z - at.z));
+    if (!pinned) { tab = null; layout(); }
+  }
+  if (kind === 'color') { state.color = val; Object.assign(hsv, hexToHsv(val)); shownColor = val; }
   if (kind === 'wire') state.wire = !state.wire;
   if (kind === 'undo') undo();
   if (kind === 'redo') redo();
+  if (kind === 'export') exportScene();
   if (kind === 'clear') {
     if (clearArmed && performance.now() - clearArmed < 2500) { clearAll(); clearArmed = 0; }
     else clearArmed = performance.now();
@@ -340,26 +480,29 @@ function pressButton(b) {
 }
 
 const head = new THREE.Vector3();
-let palmShut = false;   // après un choix d'outil, il faut retourner la main pour rouvrir
+let facing = false;
 function updateMenu(left, right) {
   renderer.xr.getCamera().getWorldPosition(head);
   handMode = !!(left && left.isHand);
-  menu.visible = pinned || !!left;
-  if (!menu.visible) return;
   const now = performance.now();
 
-  // ouvrir / fermer en tournant la paume gauche vers soi
-  if (!pinned && left) {
+  // mains : la barre apparaît quand on tourne la paume gauche vers soi ; manettes : elle est toujours là
+  if (left) {
     const f = palmFacing(left);
     if (f !== null) {
-      if (f < 0.25) { palmShut = false; if (menuOpen) toggleMenu(false); }
-      else if (f > 0.6 && !menuOpen && !palmShut) toggleMenu(true);
-    }
+      if (f > 0.6 && !facing) { facing = true; if (pinned) pinned = false; toggleMenu(true); }
+      else if (f < 0.25 && facing) { facing = false; if (!pinned) toggleMenu(false); }
+    } else if (!menuOpen) toggleMenu(true);
   }
+  menu.visible = pinned || (!!left && menuOpen);
+  if (!menu.visible) return;
 
-  // déplacer la palette : pincer la barre du haut avec la main droite, la lâcher où on veut
+  // la pipette a pu changer la couleur
+  if (state.color !== shownColor) { shownColor = state.color; Object.assign(hsv, hexToHsv(state.color)); drawMenu(); }
+
+  // poser le menu dans l'espace : pincer la poignée avec la main droite, lâcher où on veut
   const hit = right ? menuHit(right.tip) : { at: null, btn: null };
-  if (!drag && right && right.pressed && !wasPressed && menuOpen && hit.at && hit.at.kind === 'grip') {
+  if (!drag && right && right.pressed && !wasPressed && hit.at && hit.at.kind === 'header') {
     drag = { off: menu.position.clone().sub(right.pos) };
   }
   if (drag) {
@@ -367,16 +510,22 @@ function updateMenu(left, right) {
     else { drag = null; pinned = true; drawMenu(); }
   } else if (!pinned && left) {
     _a.copy(left.wrist);
-    _a.y += 0.05 + MENU_H / 2;      // la palette flotte juste au-dessus du poignet
+    _a.y += 0.04 + MENU_H / 2;      // la barre flotte juste au-dessus du poignet, le menu au-dessus d'elle
     menu.position.lerp(_a, 0.4);
   }
   menu.lookAt(head);
   menu.updateMatrixWorld();
 
   if (clearArmed && now - clearArmed > 2500) { clearArmed = 0; drawMenu(); }
-  if (menuOpen && now - openT < 260) drawMenu();   // animation d'ouverture
+  if (PANEL && now - openT < 240) drawMenu();      // animation d'ouverture
 
-  const btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'grip' ? hit.at : null));
+  const btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'header' ? hit.at : null));
+  if (btn && SLIDERS.has(btn.kind)) {               // curseur : suit le doigt tant qu'il touche
+    slide(btn, hit.px, hit.py);
+    hover = btn;
+    drawMenu();
+    return;
+  }
   const changed = btn !== hover;
   if (btn && changed && now - lastPoke > 350) {
     lastPoke = now;
@@ -393,7 +542,7 @@ let nav = null;
 const _m0 = new THREE.Vector3(), _m1 = new THREE.Vector3(), _rq = new THREE.Quaternion();
 
 function updateNav(left, right) {
-  const palmMenu = menuOpen && !pinned;                       // main gauche occupée à tenir la palette
+  const palmMenu = handMode && menuOpen && !pinned;                       // main gauche occupée à tenir la palette
   const lp = !!(left && left.pressed && !palmMenu);
   const rp = !!(right && right.pressed && !drag);
   if (lp && rp) {
@@ -462,7 +611,7 @@ function updateTools(right) {
   cursor.position.copy(p);
   eraserCursor.position.copy(p);
   cursor.material.color.set(state.color);
-  cursor.scale.setScalar(Math.max(SIZES[state.size], 0.004) * (right.pressed ? 1.2 : 1));
+  cursor.scale.setScalar(Math.max(radius(), 0.004) * (right.pressed ? 1.2 : 1));
 }
 
 function hintText(right) {
@@ -471,7 +620,7 @@ function hintText(right) {
   if (nav && nav.mode === 'two') return `Échelle ×${zs().toFixed(2).replace('.', ',')}`;
   if (nav) return 'Déplacement';
   if (drag) return 'Lâche pour poser la palette';
-  if (!right || (menuOpen && !pinned)) return '';
+  if (!right || (tab && !pinned)) return '';
   return toolHint();
 }
 
