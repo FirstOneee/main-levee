@@ -6,10 +6,11 @@ Le détail du projet, des gestes et des outils est dans [BRIEF.md](BRIEF.md).
 
 ## Essayer tout de suite (sans rien installer)
 
-- **Téléphone ou ordinateur** : https://firstoneee.github.io/main-levee/
+- **Téléphone** (remplace le casque : on vise la pièce et on dessine dedans) : https://firstoneee.github.io/main-levee/
+- **Ordinateur** (webcam) : même lien. Sur téléphone, la version webcam reste dispo avec `?ordi` à la fin du lien.
 - **Casque VR** : https://firstoneee.github.io/main-levee/vr.html
 
-Autorise la caméra. Sur téléphone, pose-le face à toi pour avoir les deux mains libres.
+Autorise la caméra (et les mouvements sur iPhone). Sur téléphone : tiens-le d'une main, mets l'autre devant la caméra et pince pour dessiner, ou dessine au doigt.
 
 ## Installer
 
@@ -48,13 +49,15 @@ npm install
 | Fichier | Rôle |
 |---|---|
 | `index.html` + `sketch.js` | Version ordinateur et téléphone (p5.js + MediaPipe) |
+| `ar.html` + `ar.js` | Version téléphone : caméra arrière + gyroscope, remplace le casque (three.js + MediaPipe) |
 | `vr.html` + `vr.js` | Version casque (three.js + WebXR) |
+| `core3d.js` | Moteur de dessin 3D partagé par le casque et le téléphone (traits, formes, annuler) |
 | `presentation/` | Slides de présentation du projet |
 
 ## Participer
 
 1. Crée une branche : `git checkout -b ma-modif`
 2. Fais ta modif, teste-la, puis ouvre une pull request.
-3. Règle du projet : **toute modif de la version ordinateur doit être reportée pareil sur la version casque** (`vr.js`), pour que les deux restent cohérentes.
+3. Règle du projet : **toute modif de la version ordinateur doit être reportée pareil sur la version casque et téléphone**. Le dessin 3D commun est dans `core3d.js` : une modif là profite aux deux.
 
 Une idée ou un bug : ouvre une issue sur GitHub.

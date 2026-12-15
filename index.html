@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Main Levée</title>
+  <script>
+    // téléphone : on ouvre la version « casque » (caméra arrière, on dessine dans la pièce). ?ordi garde la version webcam.
+    if (matchMedia('(pointer: coarse)').matches && !/[?&]ordi/.test(location.search)) location.replace('ar.html');
+  </script>
   <style>
     html,body{margin:0;background:#0c0c0c;overflow:hidden;font-family:system-ui,sans-serif;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
     canvas{touch-action:none}

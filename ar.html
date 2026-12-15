@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  <title>Main Levée • téléphone</title>
+  <style>
+    :root{
+      --glass:rgba(18,18,24,.74); --glass-2:rgba(255,255,255,.07); --line:rgba(255,255,255,.12);
+      --text:#f3f3f6; --muted:#9b9ba8; --accent:#5b8cff; --danger:#ff5a5f;
+      --safe-b:max(14px,env(safe-area-inset-bottom)); --safe-t:max(14px,env(safe-area-inset-top));
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;overscroll-behavior:none;
+      -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+      font-family:system-ui,-apple-system,sans-serif;color:var(--text)}
+    button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+
+    #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;background:#111}
+    #gl{position:fixed;inset:0;z-index:1;touch-action:none}
+
+    .glass{background:var(--glass);border:1px solid var(--line);
+      -webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
+      box-shadow:0 12px 32px rgba(0,0,0,.35)}
+
+    /* consigne en haut */
+    #hint{position:fixed;top:calc(var(--safe-t) + 40px);left:50%;transform:translateX(-50%);z-index:5;width:max-content;max-width:calc(100vw - 32px);
+      padding:9px 15px;border-radius:18px;font:600 14px/1.35 system-ui;text-align:center;
+      display:none;pointer-events:none}
+    #status{position:fixed;top:calc(var(--safe-t) + 4px);right:16px;z-index:5;display:flex;align-items:center;gap:6px;
+      padding:6px 10px;border-radius:999px;font:600 12px system-ui;color:var(--muted);pointer-events:none}
+    #status i{width:8px;height:8px;border-radius:50%;background:#55555f}
+    #status.on i{background:#4ade80;box-shadow:0 0 8px #4ade80}
+
+    /* dock au pouce (main qui tient le téléphone) */
+    #dock{position:fixed;left:14px;bottom:var(--safe-b);z-index:6;display:flex;align-items:center;gap:10px}
+    #palBtn{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;position:relative}
+    #palBtn .ring{position:absolute;inset:5px;border-radius:50%;border:4px solid var(--c,#38bdf8)}
+    #palBtn svg{width:26px;height:26px}
+    .round{width:48px;height:48px;border-radius:50%;display:grid;place-items:center}
+    .round svg{width:22px;height:22px}
+    .round:active,#palBtn:active{transform:scale(.94)}
+
+    /* taille : curseur vertical continu */
+    #size{position:fixed;left:23px;bottom:calc(var(--safe-b) + 84px);z-index:6;width:48px;height:190px;border-radius:24px;
+      display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:10px;transition:opacity .15s}
+    #size .track{position:relative;flex:1;width:6px;border-radius:3px;background:rgba(255,255,255,.18)}
+    #size .fill{position:absolute;left:0;right:0;bottom:0;border-radius:3px;background:var(--text)}
+    #size .knob{position:absolute;left:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;background:var(--text);
+      box-shadow:0 2px 8px rgba(0,0,0,.4)}
+    #size .dot{border-radius:50%;background:var(--c,#38bdf8);flex:none}
+    body.panel-open #size{opacity:0;pointer-events:none}
+
+    /* palette */
+    #panel{position:fixed;left:14px;bottom:calc(var(--safe-b) + 80px);z-index:7;width:min(340px,calc(100vw - 28px));
+      border-radius:22px;padding:12px;transform-origin:30px calc(100% + 40px);
+      opacity:0;transform:translateY(10px) scale(.94);pointer-events:none;
+      transition:opacity .18s ease,transform .24s cubic-bezier(.2,.9,.3,1.2)}
+    body.panel-open #panel{opacity:1;transform:none;pointer-events:auto}
+    .tabs{display:flex;gap:4px;padding:4px;border-radius:13px;background:var(--glass-2);margin-bottom:10px}
+    .tabs button{flex:1;height:36px;border-radius:10px;font:600 13px system-ui;color:var(--muted);transition:background .15s,color .15s}
+    .tabs button.on{background:rgba(255,255,255,.16);color:var(--text)}
+    .page{display:none}
+    .page.on{display:block}
+    .sub{font:600 10px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:12px 4px 8px}
+    .sub:first-child{margin-top:2px}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+    .tool{height:66px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+      font:500 11px system-ui;background:var(--glass-2);transition:background .12s,transform .12s}
+    .tool svg{width:24px;height:24px}
+    .tool:active{transform:scale(.95)}
+    .tool.on{background:var(--text);color:#111}
+    .row{display:flex;gap:6px}
+    .pill{flex:1;height:44px;border-radius:12px;background:var(--glass-2);display:flex;align-items:center;justify-content:center;gap:8px;
+      font:600 13px system-ui}
+    .pill svg{width:18px;height:18px}
+    .pill.on{background:var(--text);color:#111}
+    .pill.danger{background:var(--danger);color:#fff}
+
+    /* couleur : carré saturation / luminosité + barre de teinte */
+    #sv{position:relative;height:150px;border-radius:14px;overflow:hidden;touch-action:none}
+    #sv canvas,#hue canvas{width:100%;height:100%;display:block}
+    #hue{position:relative;height:26px;border-radius:13px;overflow:hidden;margin-top:10px;touch-action:none}
+    .pick{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:3px solid #fff;
+      box-shadow:0 0 0 1px rgba(0,0,0,.3),0 2px 6px rgba(0,0,0,.4);pointer-events:none}
+    #hue .pick{top:50%}
+    .swatches{display:flex;gap:8px;flex-wrap:wrap}
+    .swatches button{width:30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.25)}
+    .swatches button.on{box-shadow:0 0 0 2px #111,0 0 0 4px var(--text)}
+
+    .slider{display:flex;align-items:center;gap:10px;font:600 13px system-ui;padding:0 4px}
+    .slider input{flex:1;accent-color:var(--text)}
+    .slider output{min-width:52px;text-align:right;color:var(--muted)}
+
+    /* écran de départ */
+    #start{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:flex-end;gap:16px;
+      padding:28px 24px calc(var(--safe-b) + 18px);background:radial-gradient(120% 80% at 50% 0%,#1b1f2e 0%,#07070a 70%)}
+    #start h1{margin:0;font:700 40px/1 system-ui;letter-spacing:-.02em}
+    #start p{margin:0;color:#b9b9c6;font:400 16px/1.5 system-ui}
+    #start ul{margin:0;padding:0;list-style:none;display:grid;gap:10px;color:#d6d6de;font:400 15px/1.4 system-ui}
+    #start li b{color:#fff}
+    #go{height:56px;border-radius:16px;background:#fff;color:#111;font:700 17px system-ui}
+    #err{color:var(--danger);font:500 14px system-ui;min-height:1em}
+    #start a{color:var(--muted);font:500 13px system-ui;text-align:center}
+  </style>
+  <script type="importmap">
+    {"imports":{
+      "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="gl"></canvas>
+
+  <div id="hint" class="glass"></div>
+  <div id="status" class="glass"><i></i><span>main</span></div>
+
+  <div id="size" class="glass"><div class="track"><div class="fill"></div><div class="knob"></div></div><span class="dot"></span></div>
+
+  <div id="panel" class="glass">
+    <div class="tabs">
+      <button data-tab="brushes" class="on">Pinceaux</button>
+      <button data-tab="color">Couleur</button>
+      <button data-tab="tools">Outils</button>
+    </div>
+    <div class="page on" data-page="brushes">
+      <div class="sub">Dessin</div><div class="grid" id="drawTools"></div>
+      <div class="sub">Formes</div><div class="grid" id="shapeTools"></div>
+      <div class="sub">Rendu des formes</div>
+      <div class="row"><button class="pill" id="solid">Plein</button><button class="pill" id="wire">Fil de fer</button></div>
+    </div>
+    <div class="page" data-page="color">
+      <div id="sv"><canvas width="300" height="150"></canvas><span class="pick"></span></div>
+      <div id="hue"><canvas width="300" height="26"></canvas><span class="pick"></span></div>
+      <div class="sub">Palette</div><div class="swatches" id="presets"></div>
+      <div class="sub" id="recentsLabel">Récentes</div><div class="swatches" id="recents"></div>
+    </div>
+    <div class="page" data-page="tools">
+      <div class="row">
+        <button class="pill" id="tUndo"></button>
+        <button class="pill" id="tRedo"></button>
+        <button class="pill" id="tClear"></button>
+      </div>
+      <div class="sub">Vue</div>
+      <div class="row"><button class="pill" id="tCenter">Recentrer devant moi</button></div>
+      <div class="sub">Dessin au doigt</div>
+      <label class="slider">Distance<input id="dist" type="range" min="20" max="120" value="45"><output id="distOut">45 cm</output></label>
+    </div>
+  </div>
+
+  <div id="dock">
+    <button id="palBtn" class="glass" aria-label="Palette"><span class="ring"></span><span id="palIcon"></span></button>
+    <button id="undoBtn" class="round glass" aria-label="Annuler"></button>
+    <button id="redoBtn" class="round glass" aria-label="Rétablir"></button>
+  </div>
+
+  <div id="start">
+    <h1>Main Levée</h1>
+    <p>Ton téléphone devient le casque : vise la pièce et dessine dedans.</p>
+    <ul>
+      <li>Tiens le téléphone d'une main, la palette est sous ton <b>pouce</b>.</li>
+      <li>Mets l'autre main <b>devant la caméra</b> et <b>pince pouce + index</b> pour dessiner dans l'espace.</li>
+      <li>Ou dessine <b>au doigt</b> sur l'écran. Deux doigts : déplacer et agrandir le dessin.</li>
+      <li><b>Pouce + majeur</b> ou <b>tap à deux doigts</b> : annuler.</li>
+    </ul>
+    <button id="go">Commencer</button>
+    <div id="err"></div>
+    <a href="./?ordi">Version ordinateur (webcam)</a>
+  </div>
+
+  <script type="module" src="ar.js"></script>
+</body>
+</html>

@@ -31,16 +31,21 @@ Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remp
 
 La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Une grille au sol et l'ombre du curseur aident à lire la profondeur.
 
-## Version téléphone
+## Version téléphone (remplace le casque)
 
-En attendant un casque, la version ordinateur tourne telle quelle sur téléphone (même page, même code, donc toujours à jour) : caméra frontale à la place de la webcam, téléphone posé face à soi pour garder les deux mains libres. Tous les gestes de la main marchent pareil. L'interface se resserre pour l'écran, et on peut aussi utiliser les doigts sur l'écran :
+En attendant un casque, le téléphone en fait office : la caméra arrière montre la pièce et on dessine dedans. Le gyroscope oriente la vue, donc les dessins restent accrochés à leur place quand on tourne le téléphone (le navigateur ne suit pas les déplacements à pied, surtout sur iPhone). Interface inspirée de Tilt Brush : la palette est sous le pouce de la main qui tient le téléphone, l'autre main peint.
 
-| Doigts sur l'écran | Action |
+| Geste | Action |
 |---|---|
-| 1 doigt qui glisse | Tourner autour du dessin |
-| 2 doigts | Écarter pour zoomer, rapprocher pour dézoomer, glisser pour déplacer |
-| Tap à 2 doigts | Annuler |
-| Tap à 3 doigts | Rétablir |
+| Main devant la caméra, pincer pouce + index | Dessiner là où est la main (la profondeur vient de la taille de la main) |
+| Pincer pouce + majeur | Annuler |
+| V tenu | Ouvrir ou fermer la palette |
+| Poing tenu 1,2 s | Tout effacer |
+| 1 doigt sur l'écran | Dessiner devant le téléphone (distance réglable) |
+| 2 doigts | Déplacer et agrandir le dessin |
+| Tap à 2 doigts / 3 doigts | Annuler / rétablir |
+
+Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, distance du dessin au doigt). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
 
 ## Version casque (Meta Quest)
 
