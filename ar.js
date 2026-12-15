@@ -393,6 +393,7 @@ function xrFrame() {
 }
 
 async function startRoom() {
+  document.documentElement.classList.add('xr');       // fond transparent avant d'ouvrir la caméra
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
       requiredFeatures: ['local'],
@@ -403,11 +404,11 @@ async function startRoom() {
     renderer.xr.setReferenceSpaceType('local');
     await renderer.xr.setSession(session);
     xrOn = true;
-    document.body.classList.add('xr');
     $('start').remove();
     if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
     session.addEventListener('end', () => location.reload());
   } catch (e) {
+    document.documentElement.classList.remove('xr');
     $('err').textContent = 'Mode pièce impossible : ' + e.message;
   }
 }

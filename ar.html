@@ -111,7 +111,10 @@
     #goRoom{height:56px;border-radius:16px;background:#fff;color:#111;font:700 17px system-ui}
     #go{height:52px;border-radius:16px;border:1px solid rgba(255,255,255,.25);color:#fff;font:600 16px system-ui}
     #start .note{margin:-6px 0 0;color:var(--muted);font:400 13px/1.4 system-ui}
-    body.xr #cam,body.xr #status{display:none}
+    /* mode pièce : sur iPhone (Variant Launch) la caméra est derrière la page, tout doit être transparent */
+    html.xr,html.xr body{background:transparent!important}
+    html.xr #cam,html.xr #status,html.xr #start{display:none!important}
+    html.xr #gl{background:transparent}
     #err{color:var(--danger);font:500 14px system-ui;min-height:1em}
     #start a{color:var(--muted);font:500 13px system-ui;text-align:center}
   </style>
