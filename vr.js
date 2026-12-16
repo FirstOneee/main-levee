@@ -96,7 +96,7 @@ onSettings(st => {
 const handFactory = new XRHandModelFactory();
 const ctrlFactory = new XRControllerModelFactory();
 const inputs = [];
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _dir = new THREE.Vector3();
 
 for (let i = 0; i < 2; i++) {
   const ctrl = renderer.xr.getController(i);
@@ -110,7 +110,8 @@ for (let i = 0; i < 2; i++) {
     ctrl, grip, hand, side: null, isHand: false, active: false, tracked: false,
     pressed: false, trigger: false, relN: 0, pressure: null,
     two: false, swipe: null, swipeDir: 0, gamepad: null, btnWas: false, btn2Was: false,
-    pos: new THREE.Vector3(),    // point d'action lissé (pincement ou bout de manette)
+    pos: new THREE.Vector3(),    // point d'action lissé (pincement ou bout de manette, + la portée)
+    base: new THREE.Vector3(),   // le même, sans la portée (sur la main)
     tip: new THREE.Vector3(),    // bout de l'index (pour toucher la palette)
     wrist: new THREE.Vector3(),
     smooth: null,
@@ -154,6 +155,9 @@ function updateInput(inp) {
     };
     inp.two = d > 0.045 && ext('index') && ext('middle') && !ext('ring') && !ext('pinky');
     target = _a.add(_b).multiplyScalar(0.5);
+    // portée : on avance dans l'axe de la main (poignet vers la base du majeur)
+    const mid = j['middle-finger-phalanx-proximal'];
+    if (mid) mid.getWorldPosition(_dir).sub(inp.wrist).normalize(); else _dir.subVectors(target, inp.wrist).normalize();
   } else {
     inp.tracked = true;
     inp.ctrl.getWorldPosition(_a);
@@ -162,6 +166,7 @@ function updateInput(inp) {
     _b.set(0, 0, -0.06).applyQuaternion(_q);
     target = _a.add(_b);
     inp.tip.copy(target);
+    _dir.set(0, 0, -1).applyQuaternion(_q);                     // portée : dans l'axe de la manette
     inp.pressed = inp.trigger;
     const trig = inp.gamepad && inp.gamepad.buttons[0];
     inp.pressure = trig ? trig.value : null;                     // gâchette analogique = pression du trait
@@ -174,7 +179,8 @@ function updateInput(inp) {
   }
   if (!inp.smooth) inp.smooth = target.clone();
   else inp.smooth.lerp(target, 0.5);
-  inp.pos.copy(inp.smooth);
+  inp.base.copy(inp.smooth);
+  inp.pos.copy(inp.smooth).addScaledVector(_dir, settings.reach || 0);
 }
 
 const bySide = s => inputs.find(x => x.active && x.tracked && x.side === s);
@@ -213,7 +219,7 @@ const PAL = ['#ffffff', '#a8a29e', '#1f1f1f', '#ef4444', '#f472b6', '#fb923c', '
 const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes'], ['settings', 'Réglages']];
 const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube', settings: 'gear' };
 const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages' };
-const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale']);
+const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale', 'reach']);
 const R_MIN = 0.001, R_MAX = 0.025;                     // taille du trait : rayon de 1 à 25 mm
 
 // canvas en pixels (2x la maquette) : le menu en haut, la barre en bas, au plus près du poignet
@@ -311,6 +317,7 @@ function layout() {
         add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
       y += 80;
       slider('menuScale', 'PALETTE');
+      slider('reach', 'PORTÉE');
     } else if (spage === 'world') {
       sec('DÉCOR', 'en mode VR');
       const w5 = (IN - 48) / 5;
@@ -408,6 +415,7 @@ function sliderValue(kind) {
   if (kind === 'ambient') return settings.ambient;
   if (kind === 'sun') return settings.sun / 360;
   if (kind === 'menuScale') return (settings.menuScale - 0.7) / 0.8;
+  if (kind === 'reach') return settings.reach / 0.3;
   if (kind === 'alpha') return state.opacity;
   return (radius() - R_MIN) / (R_MAX - R_MIN);
 }
@@ -418,6 +426,7 @@ function sliderText(kind) {
   if (kind === 'ambient') return Math.round(settings.ambient * 100) + ' %';
   if (kind === 'sun') return Math.round(settings.sun) + '°';
   if (kind === 'menuScale') return Math.round(settings.menuScale * 100) + ' %';
+  if (kind === 'reach') return settings.reach > 0 ? Math.round(settings.reach * 100) + ' cm' : 'Sur la main';
   if (kind === 'alpha') return Math.round(state.opacity * 100) + ' %';
   return (radius() * 2000).toFixed(0).replace('.', ',') + ' mm';
 }
@@ -621,6 +630,7 @@ function slide(b, px, py) {
   else if (b.kind === 'ambient') setSetting('ambient', Math.round(t * 20) / 20);
   else if (b.kind === 'sun') setSetting('sun', Math.round(t * 72) * 5);
   else if (b.kind === 'menuScale') setSetting('menuScale', 0.7 + Math.round(t * 16) / 20);
+  else if (b.kind === 'reach') setSetting('reach', Math.round(t * 30) / 100);
   else state.r = R_MIN + t * (R_MAX - R_MIN);
   shownColor = state.color;
 }
@@ -873,6 +883,14 @@ eraserCursor.scale.setScalar(0.02);
 // symétrie : un second curseur, discret, montre où le reflet se dessine
 const ghost = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ color: state.color, transparent: true, opacity: 0.45 }));
 scene.add(cursor, eraserCursor, ghost);
+// portée : un fil fin relie la main au point de tracé
+const reachLine = new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+  new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
+);
+reachLine.frustumCulled = false;
+reachLine.visible = false;
+scene.add(reachLine);
 
 let wasPressed = false, blocked = false;
 
@@ -880,7 +898,7 @@ function updateTools(right) {
   if (!right) {
     if (wasPressed) end();
     wasPressed = false;
-    cursor.visible = eraserCursor.visible = ghost.visible = false;
+    cursor.visible = eraserCursor.visible = ghost.visible = reachLine.visible = false;
     updateHover(null);
     return;
   }
@@ -903,6 +921,13 @@ function updateTools(right) {
   eraserCursor.visible = show && erasing;
   cursor.position.copy(p);
   eraserCursor.position.copy(p);
+  reachLine.visible = show && settings.reach > 0.005;
+  if (reachLine.visible) {
+    const a = reachLine.geometry.attributes.position;
+    a.setXYZ(0, right.base.x, right.base.y, right.base.z);
+    a.setXYZ(1, p.x, p.y, p.z);
+    a.needsUpdate = true;
+  }
   cursor.material.color.set(state.color);
   cursor.scale.setScalar(Math.max(radius(), 0.004) * (right.pressed ? 1.2 : 1));
   ghost.visible = cursor.visible && mirror.on && MIRROR_TOOLS(state.tool);
