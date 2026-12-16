@@ -161,6 +161,9 @@ function updateInput(inp) {
       return !!(t && m) && t.getWorldPosition(_p).distanceTo(inp.wrist) > m.getWorldPosition(_i).distanceTo(inp.wrist) * 1.1;
     };
     inp.two = d > 0.045 && ext('index') && ext('middle') && !ext('ring') && !ext('pinky');
+    // petit doigt levé seul : afficher l'aide (jamais de trait pendant ce temps)
+    inp.pinky = ext('pinky') && !ext('index') && !ext('middle') && !ext('ring');
+    if (inp.pinky) inp.pressed = false;
     target = _a.add(_b).multiplyScalar(0.5);
     // portée : on avance dans l'axe de la main (poignet vers la base du majeur)
     const mid = j['middle-finger-phalanx-proximal'];
@@ -680,7 +683,7 @@ function updatePeace(inp) {
   inp.vFired = true;
   if (menu.visible && autoPin) { autoPin = pinned = false; toggleMenu(false); }
   else if (!menu.visible) openInFront();
-  else if (placed() && !inView()) { openInFront(); autoPin = false; anchorHere(); layout(); drawMenu(); flash('Palette ramenée devant toi'); }
+  else if (pinned) { pinned = autoPin = false; drag = null; layout(); if (handMode && !facing) toggleMenu(false); else drawMenu(); flash('Menu remis sur la main'); }
 }
 
 function toggleMenu(open = !menuOpen) {
@@ -799,11 +802,6 @@ function anchorHere() {
   const L = body.off.length();
   if (L < 0.45) body.off.setLength(0.45);
   if (L > 0.8) body.off.setLength(0.8);
-}
-// la palette est-elle dans le champ de vision ?
-function inView() {
-  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
-  return d.angleTo(_b.copy(menu.position).sub(head)) < 0.9;
 }
 function updateMenu(left, right) {
   renderer.xr.getCamera().getWorldPosition(head);
@@ -1038,6 +1036,72 @@ function navHint() {
 // ---------- curseur et consigne ----------
 
 const hint = makeLabel(1024, 0.3);           // consigne : dit quoi faire maintenant
+
+// ---------- aide : un rappel discret dans un coin, la liste des commandes quand on lève le petit doigt ----------
+const helpTag = makeLabel(1024, 0.22);
+helpTag.material.opacity = 0.5;
+setLabel(helpTag, 'Lève le petit doigt : aide');
+scene.add(helpTag);
+const helpCanvas = document.createElement('canvas');
+helpCanvas.width = 960; helpCanvas.height = 1120;
+const helpTex = new THREE.CanvasTexture(helpCanvas);
+helpTex.colorSpace = THREE.SRGBColorSpace;
+helpTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const help = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.44 * 1120 / 960),
+  new THREE.MeshBasicMaterial({ map: helpTex, transparent: true, depthTest: false }));
+help.renderOrder = 12;
+help.visible = false;
+scene.add(help);
+helpTag.visible = false;
+renderer.xr.addEventListener('sessionend', () => { helpTag.visible = help.visible = false; });
+
+function drawHelp() {
+  const D = settings.rightDraw ? 'droite' : 'gauche', O = settings.rightDraw ? 'gauche' : 'droite';
+  const rows = [
+    ['Dessiner', `pincer avec la main ${D}`],
+    ['Ouvrir le menu', `paume ${O} tournée vers toi`],
+    ['Appuyer sur un bouton', 'le toucher du bout du doigt'],
+    ['Déplacer le menu', 'le pincer n\'importe où et lâcher'],
+    ['Menu remis sur la main', 'V tenu (index + majeur)'],
+    ['Menu devant toi', 'V tenu quand il est fermé'],
+    ['Dessiner plus loin / près', `pendant un trait, main ${O} pince et avance / recule`],
+    ['Annuler', 'index + majeur glissés vers la gauche'],
+    ['Rétablir', 'index + majeur glissés vers la droite'],
+    ['Tourner, agrandir un dessin', 'outil Déplacer, l\'autre main pince et écarte'],
+    ['Tout effacer', 'menu Outils › Vider (deux touches)'],
+    ['Manettes', 'gâchette = dessiner, A / X annule, B / Y rétablit'],
+  ];
+  const g = helpCanvas.getContext('2d'), W = helpCanvas.width, H = helpCanvas.height;
+  g.clearRect(0, 0, W, H);
+  g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 48); g.fillStyle = UI.white; g.fill();
+  g.lineWidth = 3; g.strokeStyle = UI.line; g.stroke();
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.font = '700 46px system-ui'; g.fillStyle = UI.ink; g.fillText('Commandes', 48, 82);
+  g.font = '500 26px system-ui'; g.fillStyle = UI.muted; g.textAlign = 'right'; g.fillText('baisse le petit doigt pour fermer', W - 48, 84);
+  g.textAlign = 'left';
+  rows.forEach(([a, b], i) => {
+    const y = 170 + i * 76;
+    if (i % 2 === 0) { g.beginPath(); g.roundRect(28, y - 36, W - 56, 72, 20); g.fillStyle = UI.soft; g.fill(); }
+    g.font = '600 30px system-ui'; g.fillStyle = UI.ink; g.fillText(a, 52, y - 12);
+    g.font = '500 26px system-ui'; g.fillStyle = UI.muted; g.fillText(b, 52, y + 20);
+  });
+  helpTex.needsUpdate = true;
+}
+
+let helpOn = 0, helpOff = 0;
+function updateHelp() {
+  renderer.xr.getCamera().getWorldQuaternion(_q);
+  const raised = inputs.some(m => m.isHand && m.tracked && m.pinky);
+  const now = performance.now();
+  if (raised) { helpOff = 0; if (!helpOn) helpOn = now; } else { helpOn = 0; if (!helpOff) helpOff = now; }
+  const show = raised ? now - helpOn > 250 : help.visible && now - helpOff < 400;   // ni clignotement, ni ouverture par erreur
+  _c.set(0, -0.04, -0.7).applyQuaternion(_q).add(head);
+  if (show && !help.visible) { drawHelp(); help.position.copy(_c); sfx('tick'); }
+  help.visible = show;
+  if (show) { help.position.lerp(_c, 0.12); help.lookAt(head); }
+  helpTag.visible = !show;
+  helpTag.position.copy(head).add(_c.set(-0.3, -0.28, -0.9).applyQuaternion(_q));   // en bas à gauche, toujours dans le champ
+}
 hint.visible = false;
 scene.add(measure, hint);
 
@@ -1152,6 +1216,7 @@ renderer.setAnimationLoop(() => {
     followSun(head);
     if (settings.shadows && ++shadowTick % 30 === 0) drawing.traverse(n => { if (n.isMesh) n.castShadow = true; });
     updateHint(left, right);
+    updateHelp();
   } else {
     orbit.update();
   }
