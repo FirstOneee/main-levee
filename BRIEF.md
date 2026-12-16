@@ -66,11 +66,15 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 - **Formes** : règle avec mesure en centimètres, cube, sphère, cylindre, cône, plan (dimensions affichées pendant le tracé), plein ou fil de fer.
 - **Modèles de référence** (onglet Formes, aussi sur téléphone) : mannequin, chaise, canapé, renard. Posés au sol à 1,2 m, à 35 % d'opacité, pour dessiner par-dessus ; on les déplace, duplique, gomme ou annule comme un dessin. Fichiers dans `modeles/` (CC-BY 4.0, crédits dans `modeles/CREDITS.md`).
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
-- **Réglages** (5e onglet de la barre, aussi sur téléphone) : volume des sons (0 = coupé), lumière (force, part d’ambiance, orientation du soleil), grille au sol, consignes, sauvegarde auto. Trois emplacements de sauvegarde (Sauver / Charger, avec confirmation avant de remplacer) et export en fichier `.json` ; le téléphone peut aussi ouvrir un fichier `.json`. Les réglages et les sauvegardes restent dans le navigateur de l’appareil. Aperçu sans casque : `vr.html?apercu=settings`.
+- **Réglages** (5e onglet de la barre, aussi sur téléphone), en trois pages :
+  - *Son et vue* : volume (0 = coupé), lumière (force, part d’ambiance, orientation du soleil), grille au sol, consignes, ombres des dessins au sol (aussi sur le vrai sol en passthrough), vibrations des manettes, mode gaucher (on dessine de la main gauche, le menu passe au poignet droit), taille de la palette, couleur du fond en VR (nuit, ardoise, papier, bleu).
+  - *Monde* : **collisions** (un dessin qu’on déplace bute contre les autres et le sol, et glisse le long), **gravité** (ce qu’on lâche et les formes posées tombent et s’empilent ; les traits restent en l’air), **aimant à la grille** (formes, règle et déplacements tous les 5 cm). Chacun s’active ou non.
+  - *Sauvegardes* : sauvegarde auto, trois emplacements (Sauver / Charger, avec confirmation avant de remplacer), export en fichier `.json` ; le téléphone peut aussi ouvrir un fichier `.json`.
+  - Les réglages et les sauvegardes restent dans le navigateur de l’appareil. Aperçu sans casque : `vr.html?apercu=settings`.
 
 ## Réglages et sauvegardes (casque et téléphone)
 
-- Code commun dans `reglages.js` : réglages gardés dans le navigateur (localStorage), petits sons synthétisés (aucun fichier audio), lumière, emplacements de sauvegarde.
+- Code commun dans `reglages.js` : réglages gardés dans le navigateur (localStorage), petits sons synthétisés (aucun fichier audio) et vibrations, lumière et ombres, emplacements de sauvegarde. Le moteur des collisions et de la gravité est dans `core3d.js` (boîtes englobantes, dans le repère du dessin) ; sur téléphone, le sol est supposé 1,4 m sous le téléphone au démarrage.
 - Une sauvegarde décrit chaque dessin (points et rayons du trait, type de forme, couleur, position, rotation, taille, reflet miroir, modèle de référence), pas sa géométrie : quelques kilo-octets pour un dessin ordinaire. Un fichier `.json` exporté depuis le casque s’ouvre sur le téléphone, et inversement.
 - Sauvegarde auto : toutes les 5 secondes s’il y a eu un changement ; le dessin revient tout seul à la prochaine ouverture. Charger une sauvegarde remet l’historique à zéro (on ne peut pas annuler un chargement).
 

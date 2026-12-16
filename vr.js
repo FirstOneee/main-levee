@@ -20,10 +20,11 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   state, drawing, zs, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
-  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover,
+  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, updatePhysics,
 } from './core3d.js';
 import {
   settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
+  BG_COLORS, setHaptic, followSun,
 } from './reglages.js';
 
 
@@ -33,6 +34,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;                           // ombres : activées seulement si le réglage le demande (soleil)
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
 
@@ -55,6 +58,16 @@ scene.add(drawing, guides);
 let inAR = false;
 const applyEnv = () => { env.visible = !inAR && settings.grid; };   // grille au sol : en VR seulement, si elle est demandée
 onSettings(applyEnv);
+// ombres au sol : un plan invisible qui ne garde que l'ombre (marche aussi sur le vrai sol en passthrough)
+const shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.32 }));
+shadowFloor.rotation.x = -Math.PI / 2;
+shadowFloor.position.y = 0.001;
+shadowFloor.receiveShadow = true;
+scene.add(shadowFloor);
+onSettings(st => {
+  shadowFloor.visible = !!st.shadows;
+  BG.set(st.bg);                                             // fond du mode VR
+});
 
 // tous les dessins : fixés à la pièce, mais on peut les déplacer / agrandir / tourner à deux mains
 
@@ -167,6 +180,7 @@ function palmFacing(left) {
   a.getWorldPosition(_i).sub(left.wrist);
   b.getWorldPosition(_p).sub(left.wrist);
   _n.crossVectors(_i, _p).normalize();                        // normale qui sort de la paume (main gauche)
+  if (left.side === 'right') _n.negate();                      // gaucher : le menu est au poignet droit
   return _n.dot(_h.subVectors(head, left.wrist).normalize());
 }
 
@@ -179,13 +193,13 @@ const PAL = ['#ffffff', '#a8a29e', '#1f1f1f', '#ef4444', '#f472b6', '#fb923c', '
 const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes'], ['settings', 'Réglages']];
 const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube', settings: 'gear' };
 const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages' };
-const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun']);
+const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale']);
 const R_MIN = 0.001, R_MAX = 0.025;                     // taille du trait : rayon de 1 à 25 mm
 
 // canvas en pixels (2x la maquette) : le menu en haut, la barre en bas, au plus près du poignet
 const CW = 720, CH = 1100, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
 const DOCK_H = 136, DOCK_Y = CH - DOCK_H - 6, GAP = 20;
-let tab = null, BUTTONS = [], PANEL = null, DOCK = null;
+let tab = null, BUTTONS = [], PANEL = null, DOCK = null, spage = 'general';
 
 // couleur courante en teinte / saturation / luminosité (pour le carré et la barre de teinte)
 function hexToHsv(hex) {
@@ -254,30 +268,54 @@ function layout() {
     add({ kind: 'export', label: 'Exporter', x: x0 + w + 12, y, w, h: 76 });
     y += 96;
   } else if (tab === 'settings') {
+    // trois pages : son et vue, monde (collisions, gravité, grille), sauvegardes
     const sec = (label, note = '') => { add({ kind: 'label', label, note, x: x0, y, w: IN, h: 40 }); y += 52; };
-    sec('SON', 'à 0 : coupé');
-    slider('volume', 'VOLUME');
-    sec('LUMIÈRE');
-    slider('light', 'FORCE');
-    slider('ambient', 'AMBIANCE');
-    slider('sun', 'SOLEIL');
-    sec('AFFICHAGE');
-    const w3 = (IN - 24) / 3;
-    [['grid', 'Grille'], ['hints', 'Consignes'], ['autosave', 'Auto-sauve']].forEach(([v, l], i) =>
-      add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 64 }));
-    y += 84;
-    sec('SAUVEGARDES', 'gardées dans le casque');
-    refreshSlots();
-    const bw = 128;
-    for (let i = 1; i <= SLOTS; i++) {
-      add({ kind: 'slot', val: i, x: x0, y, w: IN - 2 * (bw + 12), h: 64 });
-      add({ kind: 'save', val: i, label: 'Sauver', x: x0 + IN - 2 * bw - 12, y, w: bw, h: 64 });
-      add({ kind: 'load', val: i, label: 'Charger', x: x0 + IN - bw, y, w: bw, h: 64 });
+    const w3 = (IN - 24) / 3, w2 = (IN - 12) / 2;
+    [['general', 'Son et vue'], ['world', 'Monde'], ['saves', 'Sauvegardes']].forEach(([v, l], i) =>
+      add({ kind: 'seg', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 60 }));
+    y += 80;
+    if (spage === 'general') {
+      sec('SON', 'à 0 : coupé');
+      slider('volume', 'VOLUME');
+      sec('LUMIÈRE');
+      slider('light', 'FORCE');
+      slider('ambient', 'AMBIANCE');
+      slider('sun', 'SOLEIL');
+      sec('AFFICHAGE');
+      [['grid', 'Grille'], ['hints', 'Consignes'], ['shadows', 'Ombres']].forEach(([v, l], i) =>
+        add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 60 }));
+      y += 72;
+      [['haptics', 'Vibrations'], ['lefty', 'Je suis gaucher']].forEach(([v, l], i) =>
+        add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
+      y += 80;
+      slider('menuScale', 'PALETTE');
+      const w4 = (IN - 36) / 4;
+      BG_COLORS.forEach(([c, l], i) => add({ kind: 'bgc', val: c, label: l, x: x0 + i * (w4 + 12), y, w: w4, h: 56 }));
       y += 76;
+    } else if (spage === 'world') {
+      sec('MONDE', 'pour poser, caler et empiler');
+      [['collision', 'Collisions', 'Un dessin déplacé bute contre les autres et le sol'],
+        ['gravity', 'Gravité', 'Ce que tu lâches tombe et s\'empile (pas les traits)'],
+        ['snap', 'Aimant à la grille', 'Formes, règle et déplacements tous les 5 cm']].forEach(([v, l, n]) => {
+        add({ kind: 'toggle', val: v, label: l, note: n, x: x0, y, w: IN, h: 96 });
+        y += 112;
+      });
+    } else {
+      sec('SAUVEGARDES', 'gardées dans le casque');
+      add({ kind: 'toggle', val: 'autosave', label: 'Sauvegarde auto (reprise à l\'ouverture)', x: x0, y, w: IN, h: 60 });
+      y += 80;
+      refreshSlots();
+      const bw = 128;
+      for (let i = 1; i <= SLOTS; i++) {
+        add({ kind: 'slot', val: i, x: x0, y, w: IN - 2 * (bw + 12), h: 64 });
+        add({ kind: 'save', val: i, label: 'Sauver', x: x0 + IN - 2 * bw - 12, y, w: bw, h: 64 });
+        add({ kind: 'load', val: i, label: 'Charger', x: x0 + IN - bw, y, w: bw, h: 64 });
+        y += 76;
+      }
+      y += 8;
+      add({ kind: 'json', label: 'Exporter en fichier .json', x: x0, y, w: IN, h: 64 });
+      y += 84;
     }
-    y += 8;
-    add({ kind: 'json', label: 'Exporter en fichier .json', x: x0, y, w: IN, h: 64 });
-    y += 84;
   } else {
     tiles(SHAPE_TOOLS);
     add({ kind: 'wire', x: x0, y, w: IN, h: 76 });
@@ -324,6 +362,7 @@ function sliderValue(kind) {
   if (kind === 'light') return (settings.light - 0.2) / 1.8;
   if (kind === 'ambient') return settings.ambient;
   if (kind === 'sun') return settings.sun / 360;
+  if (kind === 'menuScale') return (settings.menuScale - 0.7) / 0.8;
   if (kind === 'alpha') return state.opacity;
   return (radius() - R_MIN) / (R_MAX - R_MIN);
 }
@@ -333,6 +372,7 @@ function sliderText(kind) {
   if (kind === 'light') return Math.round(settings.light * 100) + ' %';
   if (kind === 'ambient') return Math.round(settings.ambient * 100) + ' %';
   if (kind === 'sun') return Math.round(settings.sun) + '°';
+  if (kind === 'menuScale') return Math.round(settings.menuScale * 100) + ' %';
   if (kind === 'alpha') return Math.round(state.opacity * 100) + ' %';
   return (radius() * 2000).toFixed(0).replace('.', ',') + ' mm';
 }
@@ -420,10 +460,23 @@ function drawMenu() {
         rr(b.x + 6 + (state.wire ? half : 0), b.y + 6, half, b.h - 12, 18, UI.white);
         txt('Plein', b.x + 6 + half / 2, cy, `${state.wire ? 500 : 600} 24px system-ui`, state.wire ? UI.muted : UI.ink, 'center');
         txt('Fil de fer', b.x + 6 + half * 1.5, cy, `${state.wire ? 600 : 500} 24px system-ui`, state.wire ? UI.ink : UI.muted, 'center');
-      } else if (b.kind === 'toggle') {
+      } else if (b.kind === 'toggle' && b.note) {
+        // grand interrupteur : titre, explication, pastille oui / non
         const on = !!settings[b.val];
+        rr(b.x, b.y, b.w, b.h, 24, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        txt(b.label, b.x + 26, b.y + 34, '600 26px system-ui', on ? UI.blue : UI.ink);
+        txt(b.note, b.x + 26, b.y + 68, '500 20px system-ui', UI.muted);
+        const sx = b.x + b.w - 100, sy = cy - 20;
+        rr(sx, sy, 76, 40, 20, on ? UI.blue : UI.line);
+        g.beginPath(); g.arc(on ? sx + 56 : sx + 20, cy, 15, 0, 7); g.fillStyle = '#fff'; g.fill();
+      } else if (b.kind === 'toggle' || b.kind === 'seg') {
+        const on = b.kind === 'seg' ? spage === b.val : !!settings[b.val];
         rr(b.x, b.y, b.w, b.h, 20, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
-        txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : UI.muted, 'center');
+        txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : b.kind === 'seg' ? UI.ink : UI.muted, 'center');
+      } else if (b.kind === 'bgc') {
+        const on = settings.bg === b.val, light = b.val === '#e8e4dc';
+        rr(b.x, b.y, b.w, b.h, 18, b.val, on ? UI.blue : 'rgba(0,0,0,0.12)', on ? 6 : 2);
+        txt(b.label, cx, cy, '500 20px system-ui', light ? UI.ink : '#fff', 'center');
       } else if (b.kind === 'slot') {
         const info = slots[b.val - 1] || { empty: true, text: 'Vide' };
         rr(b.x, b.y, b.w, b.h, 20, UI.soft);
@@ -511,6 +564,7 @@ function slide(b, px, py) {
   else if (b.kind === 'light') setSetting('light', 0.2 + Math.round(t * 36) / 20);
   else if (b.kind === 'ambient') setSetting('ambient', Math.round(t * 20) / 20);
   else if (b.kind === 'sun') setSetting('sun', Math.round(t * 72) * 5);
+  else if (b.kind === 'menuScale') setSetting('menuScale', 0.7 + Math.round(t * 16) / 20);
   else state.r = R_MIN + t * (R_MAX - R_MIN);
   shownColor = state.color;
 }
@@ -544,6 +598,8 @@ function pressButton(b) {
   if (kind !== 'clear') clearArmed = 0;
   if (!['undo', 'redo', 'clear', 'save', 'load', 'header', 'label', 'slot'].includes(kind)) sfx('click');
   if (kind === 'toggle') setSetting(val, !settings[val]);
+  if (kind === 'seg') { spage = val; layout(); }
+  if (kind === 'bgc') setSetting('bg', val);
   if (kind === 'json') exportFile();
   if (kind === 'save' && confirmFirst(b, !(slots[val - 1] || {}).empty)) { saveSlot(val); refreshSlots(); }
   if (kind === 'load' && !(slots[val - 1] || {}).empty && confirmFirst(b, drawing.children.length > 0)) loadSlot(val);
@@ -616,7 +672,7 @@ function updateMenu(left, right) {
     else { drag = null; pinned = true; drawMenu(); }
   } else if (!pinned && left) {
     _a.copy(left.wrist);
-    _a.y += 0.04 + MENU_H / 2;      // la barre flotte juste au-dessus du poignet, le menu au-dessus d'elle
+    _a.y += 0.04 + MENU_H / 2 * menu.scale.y;      // la barre flotte juste au-dessus du poignet, le menu au-dessus d'elle
     menu.position.lerp(_a, 0.4);
   }
   menu.lookAt(head);
@@ -856,7 +912,7 @@ function hintText(right) {
   if (nav) return navHint();
   if (drag) return 'Lâche pour poser la palette';
   if (!settings.hints) return '';                    // consignes coupées : seuls les messages courts restent
-  if (held()) return 'Emmène-le • pince à gauche : tourner, agrandir';
+  if (held()) return 'Emmène-le • pince l\'autre main : tourner, agrandir';
   if (!right || (tab && !pinned)) return '';
   return toolHint();
 }
@@ -872,10 +928,14 @@ function updateHint(left, right) {
 
 // ---------- boucle ----------
 
+let lastFrame = performance.now(), shadowTick = 0;
 renderer.setAnimationLoop(() => {
+  const nowT = performance.now(), dt = (nowT - lastFrame) / 1000;
+  lastFrame = nowT;
   if (renderer.xr.isPresenting) {
     inputs.forEach(updateInput);
-    const left = bySide('left'), right = bySide('right');
+    // « left » = main du menu et de la navigation, « right » = main qui dessine (inversées pour les gauchers)
+    const left = bySide(settings.lefty ? 'right' : 'left'), right = bySide(settings.lefty ? 'left' : 'right');
     renderer.xr.getCamera().getWorldQuaternion(_cq);
     _right.set(1, 0, 0).applyQuaternion(_cq);
     for (const inp of inputs) {
@@ -889,6 +949,9 @@ renderer.setAnimationLoop(() => {
     updateNav(left, right);
     updateTools(right);
     updateGuides();
+    updatePhysics(dt);
+    followSun(head);
+    if (settings.shadows && ++shadowTick % 30 === 0) drawing.traverse(n => { if (n.isMesh) n.castShadow = true; });
     updateHint(left, right);
   } else {
     orbit.update();
@@ -951,3 +1014,12 @@ initButtons();
 
 // reprise du dessin précédent (sauvegarde auto), si le réglage est activé
 resumeAuto();
+
+// taille de la palette (réglage) ; vibrations : les manettes, s'il y en a
+onSettings(st => menu.scale.setScalar(st.menuScale));
+setHaptic(ms => {
+  for (const inp of inputs) {
+    const h = inp.active && inp.gamepad && inp.gamepad.hapticActuators && inp.gamepad.hapticActuators[0];
+    if (h && h.pulse) h.pulse(0.5, ms);
+  }
+});

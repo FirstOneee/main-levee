@@ -88,6 +88,7 @@
     .pill:disabled{opacity:.35}
     .page[data-page=settings]{max-height:52vh;overflow-y:auto;touch-action:pan-y;margin-right:-6px;padding-right:6px}
     .page[data-page=settings] .slider{margin-bottom:8px}
+    .page .note{margin:6px 4px 0;color:var(--muted);font:400 11px/1.4 system-ui}
     .slot{display:flex;align-items:center;gap:6px;margin-bottom:6px}
     .slot b{width:22px;text-align:center;font:600 14px ui-monospace,monospace}
     .slot span{flex:1;min-width:0;font:500 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -184,7 +185,11 @@
       <label class="slider">Ambiance<input id="sAmbient" type="range" min="0" max="100" step="5"><output></output></label>
       <label class="slider">Soleil<input id="sSun" type="range" min="0" max="355" step="5"><output></output></label>
       <div class="sub">Affichage</div>
-      <div class="row"><button class="pill" id="tHints">Consignes</button><button class="pill" id="tAuto">Sauvegarde auto</button></div>
+      <div class="row"><button class="pill" id="tHints">Consignes</button><button class="pill" id="tHaptics">Vibrations</button></div>
+      <div class="sub">Monde</div>
+      <div class="row"><button class="pill" id="tCollide">Collisions</button><button class="pill" id="tGravity">Gravité</button><button class="pill" id="tSnap">Grille 5 cm</button></div>
+      <p class="note">Collisions : un dessin déplacé bute contre les autres et le sol. Gravité : ce que tu lâches tombe et s'empile (pas les traits). Grille : formes et déplacements tous les 5 cm.</p>
+      <div class="row" style="margin-top:8px"><button class="pill" id="tAuto">Sauvegarde auto</button></div>
       <div class="sub">Sauvegardes (dans ce téléphone)</div>
       <div id="slots"></div>
       <div class="sub">Fichier</div>

@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import {
   COLORS, state, drawing, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, UNIT_SPHERE, Y, measure, actionT,
   undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest, PICK_TOOLS, MODELS, placeModel,
-  mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, HOVER_TOOLS,
+  mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, HOVER_TOOLS, updatePhysics, physics,
 } from './core3d.js';
 import {
   settings, setSetting, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, importFile, resumeAuto,
@@ -41,7 +41,8 @@ renderer.setClearColor(0x000000, 0);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 50);
-scene.add(lights, drawing, measure, guides);                  // lumière réglable (onglet Réglages)
+scene.add(lights, drawing, measure, guides);
+physics.floorY = -1.4;                                       // le sol : ~1,4 m sous le téléphone au démarrage                  // lumière réglable (onglet Réglages)
 state.r = 0.006;
 
 // ---------- correspondance vidéo / écran / espace ----------
@@ -434,7 +435,11 @@ function hintText(handSeen) {
 
 // ---------- boucle ----------
 
+let lastFrame = now();
 renderer.setAnimationLoop(() => {
+  const t = now();
+  updatePhysics((t - lastFrame) / 1000);                    // chutes (gravité)
+  lastFrame = t;
   if (xrOn) { xrFrame(); return; }
   updateView();
   detect();
@@ -833,12 +838,10 @@ bindRange('sLight', 'light', v => v / 100, v => v * 100, v => Math.round(v * 100
 bindRange('sAmbient', 'ambient', v => v / 100, v => v * 100, v => Math.round(v * 100) + ' %');
 bindRange('sSun', 'sun', v => v, v => v, v => Math.round(v) + '°');
 
-function refreshToggles() {
-  $('tHints').classList.toggle('on', settings.hints);
-  $('tAuto').classList.toggle('on', settings.autosave);
-}
-$('tHints').onclick = () => { setSetting('hints', !settings.hints); refreshToggles(); };
-$('tAuto').onclick = () => { setSetting('autosave', !settings.autosave); refreshToggles(); };
+// interrupteurs : bouton -> réglage
+const TOGGLES = { tHints: 'hints', tAuto: 'autosave', tHaptics: 'haptics', tCollide: 'collision', tGravity: 'gravity', tSnap: 'snap' };
+function refreshToggles() { Object.entries(TOGGLES).forEach(([id, k]) => $(id).classList.toggle('on', !!settings[k])); }
+Object.entries(TOGGLES).forEach(([id, k]) => { $(id).onclick = () => { setSetting(k, !settings[k]); refreshToggles(); }; });
 refreshToggles();
 
 // confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit

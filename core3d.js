@@ -613,7 +613,92 @@ export function updateHover(pw, pick = null) {
 // objet attrapé en ce moment (outil Déplacer ou Dupliquer), pour le tourner / l'agrandir à deux mains
 export const held = () => (action && action.grab) || null;
 // reprendre l'objet tenu au point pw sans le faire sauter (après une retouche à deux mains)
-export function regrab(pw) { if (action && action.grab) action.last = toLocal(pw); }
+export function regrab(pw) {
+  if (!action || !action.grab) return;
+  action.last = toLocal(pw);
+  action.p0 = action.last.clone();
+  action.base = action.grab.position.clone();
+  action.obs = obstacles(action.grab);
+}
+
+// ---------- monde : collisions, gravité, aimant à la grille ----------
+// Réglés de l'extérieur (reglages.js). Tout se calcule dans le repère du dessin, avec les boîtes englobantes.
+//   collide : un dessin qu'on déplace bute contre les autres et contre le sol au lieu de les traverser ;
+//   gravity : un dessin lâché (ou une forme posée) tombe et s'empile ;
+//   snap    : formes, règle et déplacements s'aimantent sur une grille de 5 cm.
+export const physics = { collide: false, gravity: false, snap: false, floorY: 0, step: 0.05 };
+const _inv = new THREE.Matrix4(), _ob = new THREE.Box3();
+const EPS = 0.002;
+
+function localBox(o, out = new THREE.Box3()) {
+  drawing.updateMatrixWorld(true);
+  out.setFromObject(o);
+  return out.applyMatrix4(_inv.copy(drawing.matrixWorld).invert());
+}
+// le sol, dans le repère du dessin (le dessin ne tourne qu'autour de la verticale)
+const floorLocal = () => (physics.floorY - drawing.position.y) / zs();
+// obstacles de o : les autres dessins, sauf ceux qu'il touche déjà (sinon il resterait coincé dedans)
+function obstacles(o) {
+  const mine = localBox(o), eps = EPS / zs();
+  return drawing.children.filter(x => x !== o).map(x => localBox(x)).filter(b => !overlaps(mine, b, eps));
+}
+const overlaps = (a, b, e) => a.max.x > b.min.x + e && a.min.x < b.max.x - e && a.max.y > b.min.y + e && a.min.y < b.max.y - e
+  && a.max.z > b.min.z + e && a.min.z < b.max.z - e;
+function collides(o, obs, wasBelow) {
+  const b = localBox(o, _ob), e = EPS / zs();
+  if (!wasBelow && b.min.y < floorLocal() - e) return true;
+  return obs.some(x => overlaps(b, x, e));
+}
+// déplace o de d (repère du dessin), axe par axe : il glisse le long de ce qui le bloque. Renvoie true s'il a buté.
+function slide(o, d, obs) {
+  let hit = false;
+  const wasBelow = localBox(o, _ob).min.y < floorLocal() - EPS / zs();
+  for (const ax of ['x', 'y', 'z']) {
+    if (!d[ax]) continue;
+    const before = o.position[ax];
+    o.position[ax] = before + d[ax];
+    if (!collides(o, obs, wasBelow)) continue;
+    // bloqué : on avance quand même jusqu'au contact (dichotomie sur la fraction du pas)
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      o.position[ax] = before + d[ax] * mid;
+      if (collides(o, obs, wasBelow)) hi = mid; else lo = mid;
+    }
+    o.position[ax] = before + d[ax] * lo;
+    hit = true;
+  }
+  return hit;
+}
+function snapLocal(p) {
+  const st = physics.step / zs();
+  return p.set(Math.round(p.x / st) * st, Math.round(p.y / st) * st, Math.round(p.z / st) * st);
+}
+
+// chute : vitesse, et l'enregistrement d'historique à corriger à l'atterrissage (pour qu'annuler revienne au bon endroit)
+const falling = new Map();
+function startFall(o, rec = null) {
+  if (!physics.gravity || !o) return;
+  falling.set(o, { v: 0, rec, obs: obstacles(o), t: 0 });
+}
+export const isFalling = o => falling.has(o);
+// à appeler à chaque image (dt en secondes)
+export function updatePhysics(dt) {
+  if (!falling.size) return;
+  dt = Math.min(dt, 0.05);
+  for (const [o, f] of falling) {
+    if (o.parent !== drawing || (action && action.grab === o)) { falling.delete(o); continue; }
+    f.v = Math.min(f.v + 9.81 * dt, 8);
+    f.t += dt;
+    const dy = -f.v * dt / zs();
+    if (slide(o, new THREE.Vector3(0, dy, 0), f.obs) || f.t > 6) {
+      falling.delete(o);
+      if (f.v > 1) sfx('pop');                          // il a vraiment chuté : petit « toc »
+      if (f.rec) f.rec.to = pose(o);
+      changes++;
+    }
+  }
+}
 
 // recolorer : chaque matériau est copié (une copie, un miroir ou un doublon partagent leurs matériaux)
 function recolor(obj, hex) {
@@ -640,10 +725,11 @@ function erase(pw) {
 // pick : objet déjà visé (rayon du doigt sur téléphone) ; sinon on prend ce qui est au point pw
 export function begin(pw, pick = null) {
   const tool = state.tool, p = toLocal(pw), k = zs();
+  if (physics.snap && (SHAPES.includes(tool))) snapLocal(p);
   actionT = performance.now();
   if (tool === 'grab') {
     const obj = pick || hitTest(pw, p);
-    if (obj) action = { tool, grab: obj, last: p.clone(), from: pose(obj) };
+    if (obj) { falling.delete(obj); action = { tool, grab: obj, last: p.clone(), from: pose(obj), p0: p.clone(), base: obj.position.clone(), obs: obstacles(obj) }; sfx('tick'); }
     else { action = { tool }; flash('Rien à attraper ici'); }
   } else if (tool === 'duplicate') {
     // la copie part du même endroit et suit la main ; on la pose en relâchant
@@ -652,7 +738,8 @@ export function begin(pw, pick = null) {
       const c = obj.userData.kind === 'model' ? cloneSkinned(obj) : obj.clone();
       c.userData = { ...obj.userData };
       drawing.add(c);
-      action = { tool, grab: c, last: p.clone(), from: pose(c) };
+      action = { tool, grab: c, last: p.clone(), from: pose(c), p0: p.clone(), base: c.position.clone(), obs: obstacles(c) };
+      sfx('tick');
     } else { action = { tool }; flash('Rien à dupliquer ici'); }
   } else if (tool === 'picker') {
     action = { tool };
@@ -700,8 +787,19 @@ export function begin(pw, pick = null) {
 export function move(pw, pressure = null) {
   if (!action) return;
   const t = action.tool, p = toLocal(pw);
+  if (physics.snap && SHAPES.includes(t)) snapLocal(p);
   if (t === 'grab' || t === 'duplicate') {
-    if (action.grab) { action.grab.position.add(p.clone().sub(action.last)); action.last.copy(p); }
+    const o = action.grab;
+    if (o) {
+      const want = action.base.clone().add(p).sub(action.p0);
+      if (physics.snap) snapLocal(want);
+      if (physics.collide) {
+        const hit = slide(o, want.sub(o.position), action.obs);
+        if (hit && !action.hit) sfx('tick');            // au contact
+        action.hit = hit;
+      } else o.position.copy(want);
+      action.last.copy(p);
+    }
   } else if (action.stroke) {
     const S = action.stroke.S, now = performance.now();
     // épaisseur : pression, ou vitesse de la main (vite = fin, lent = épais)
@@ -735,6 +833,7 @@ function keep(obj, twin) {
   drawing.add(obj);
   if (twin) { refreshTwin(twin, obj); drawing.add(twin); }
   record({ type: 'add', objs: twin ? [obj, twin] : [obj] });
+  if (SHAPES.includes(obj.userData.kind) && obj.userData.kind !== 'ruler') { startFall(obj); if (twin) startFall(twin); }   // les formes tombent ; les traits restent en l'air
 }
 
 export function end() {
@@ -743,9 +842,14 @@ export function end() {
   if (twin) drawing.remove(twin);
   if (t === 'grab') {
     const o = action.grab;
-    if (o) { const to = pose(o); if (!samePose(action.from, to)) record({ type: 'xform', objs: [o], from: action.from, to }); }
+    if (o) {
+      const to = pose(o);
+      const h = samePose(action.from, to) ? null : { type: 'xform', objs: [o], from: action.from, to };
+      if (h) record(h);
+      startFall(o, h);
+    }
   } else if (t === 'duplicate') {
-    if (action.grab) record({ type: 'add', objs: [action.grab] });
+    if (action.grab) { record({ type: 'add', objs: [action.grab] }); startFall(action.grab); }
   } else if (t === 'picker' || t === 'recolor') {
     // déjà fait au début
   } else if (t === 'fill') {

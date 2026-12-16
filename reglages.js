@@ -2,7 +2,7 @@
 // Les réglages sont gardés dans le navigateur (localStorage) et reviennent à la prochaine ouverture.
 
 import * as THREE from 'three';
-import { hooks, serialize, deserialize, drawing, flash, changes, action } from './core3d.js';
+import { hooks, serialize, deserialize, drawing, flash, changes, action, physics } from './core3d.js';
 
 const KEY = 'main-levee:reglages';
 const SLOT = i => `main-levee:sauvegarde:${i}`;
@@ -17,7 +17,18 @@ export const DEFAULTS = {
   grid: true,         // grille au sol (casque, mode VR)
   hints: true,        // consignes près du curseur
   autosave: true,     // sauvegarde auto + reprise à l'ouverture
+  // monde
+  collision: false,   // un dessin déplacé bute contre les autres et le sol
+  gravity: false,     // un dessin lâché tombe et s'empile
+  snap: false,        // formes, règle et déplacements aimantés sur une grille de 5 cm
+  // confort
+  haptics: true,      // vibrations (téléphone, manettes du casque)
+  lefty: false,       // casque : dessiner de la main gauche (le menu passe au poignet droit)
+  shadows: false,     // casque : ombres des dessins au sol (aussi sur le vrai sol en passthrough)
+  bg: '#0c0c10',      // casque, mode VR : couleur du fond
+  menuScale: 1,       // casque : taille de la palette
 };
+export const BG_COLORS = [['#0c0c10', 'Nuit'], ['#2b2e36', 'Ardoise'], ['#e8e4dc', 'Papier'], ['#0f2236', 'Bleu']];
 export const settings = { ...DEFAULTS };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* réglages abîmés : valeurs par défaut */ }
 
@@ -27,6 +38,7 @@ export function setSetting(k, v) {
   settings[k] = v;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* stockage plein ou interdit */ }
   applyLights();
+  applyWorld();
   listeners.forEach(fn => fn(settings));
 }
 export function resetSettings() { Object.keys(DEFAULTS).forEach(k => setSetting(k, DEFAULTS[k])); }
@@ -74,12 +86,18 @@ const SOUNDS = {
   load: () => { tone(1318, 1318, 0.12, 'sine', 0.16); tone(1046, 1046, 0.18, 'sine', 0.16, 0.09); },
   no: () => tone(240, 200, 0.12, 'square', 0.06),
 };
+// vibrations : durée (ms) par événement ; le casque branche ses manettes avec setHaptic
+const BUZZ = { click: 6, tick: 4, pop: 14, undo: 10, redo: 10, erase: 12, clear: 40, save: 20, load: 20, no: 30 };
+let hapticFn = ms => { if (navigator.vibrate) navigator.vibrate(ms); };
+export function setHaptic(fn) { hapticFn = fn; }
+
 let lastSfx = {};
 export function sfx(name) {
-  if (!ac || settings.volume <= 0 || !SOUNDS[name]) return;
   const now = performance.now();
   if (now - (lastSfx[name] || 0) < 45) return;          // pas de mitraillette (la gomme qui efface plusieurs traits)
   lastSfx[name] = now;
+  if (settings.haptics && BUZZ[name]) { try { hapticFn(BUZZ[name]); } catch { /* pas de vibreur */ } }
+  if (!ac || settings.volume <= 0 || !SOUNDS[name]) return;
   master.gain.value = settings.volume;
   try { SOUNDS[name](); } catch { /* contexte audio fermé */ }
 }
@@ -89,16 +107,35 @@ hooks.sfx = sfx;
 
 export const lights = new THREE.Group();
 const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 2);
-const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
-lights.add(hemi, sunLight);
+export const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+sunLight.shadow.mapSize.set(1024, 1024);
+Object.assign(sunLight.shadow.camera, { left: -2.5, right: 2.5, top: 2.5, bottom: -2.5, near: 0.5, far: 12 });
+sunLight.shadow.bias = -0.0005;
+lights.add(hemi, sunLight, sunLight.target);
 export function applyLights() {
   const L = settings.light, a = settings.ambient;
   hemi.intensity = 3.4 * L * a;                         // valeurs par défaut ≈ l'éclairage d'avant (2 et 1,5)
   sunLight.intensity = 3.6 * L * (1 - a);
   const r = THREE.MathUtils.degToRad(settings.sun);
-  sunLight.position.set(Math.sin(r) * 2.2, 3, Math.cos(r) * 2.2);
+  sunLight.userData.offset = new THREE.Vector3(Math.sin(r) * 2.2, 3, Math.cos(r) * 2.2);   // autour de la cible (voir followSun)
+  sunLight.position.copy(sunLight.target.position).add(sunLight.userData.offset);
+  sunLight.castShadow = !!settings.shadows;
 }
 applyLights();
+// le soleil suit un point (soi) : l'ombre reste nette autour de là où on dessine
+export function followSun(at) {
+  sunLight.target.position.set(at.x, 0, at.z);
+  sunLight.position.copy(sunLight.target.position).add(sunLight.userData.offset);
+}
+
+// ---------- monde : collisions, gravité, grille (moteur dans core3d.js) ----------
+
+export function applyWorld() {
+  physics.collide = !!settings.collision;
+  physics.gravity = !!settings.gravity;
+  physics.snap = !!settings.snap;
+}
+applyWorld();
 
 // ---------- sauvegardes : 3 emplacements + sauvegarde auto + fichier ----------
 
