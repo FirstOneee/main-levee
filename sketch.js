@@ -6,7 +6,6 @@
 //   V tenu immobile (index + majeur) -> ouvrir / fermer la palette
 //   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette,
 //                     pincer une glissière et bouger = régler, pincer le fond de la palette et tirer = faire défiler
-//   poing bien fermé 1,2 s    -> tout effacer
 // Deux mains à l'image : on navigue. Une main à plat (la droite par défaut, inversable dans Réglages), l'autre :
 //   poing fermé + bouger      -> se déplacer (comme un joystick : plus on s'éloigne du point de départ, plus on va vite ;
 //                                gauche / droite, haut / bas, et main vers l'écran = avancer, vers soi = reculer)
@@ -42,9 +41,8 @@
   let drawSide = localStorage.getItem('ml-main') === 'left' ? 'left' : 'right';
   let cur = null;             // curseur lissé : x, y écran + profondeur (mètres devant la caméra)
   let screenPt = null;        // position 2D lissée à l'écran (pour la palette)
-  let pinching = false, blocked = false, lastPinchT = -1e9;
+  let pinching = false, blocked = false;
   let twoHand = null, joy = null, look = null, navHint = '';
-  let fistStart = 0;
   let peaceStart = 0, peaceFired = false, peaceAt = null;
   let pickOff = null;         // outil qui vise un dessin : décalage entre le curseur et le dessin attrapé
   let menuOpen = false, clearArmed = 0;
@@ -387,7 +385,7 @@
       sliderDrag = scrollDrag = null;
       endCustom();
       pinching = blocked = peaceFired = false;
-      fistStart = peaceStart = 0;
+      peaceStart = 0;
     }
     if (!nav) { joy = look = null; swipes[1] = null; }
     if (!main || !nav) twoHand = null;
@@ -482,18 +480,8 @@
     const was = pinching;
     if (!pinching && main.pinch < 0.3 && !main.fist && !main.peace) pinching = true;
     else if (pinching && main.pinch > 0.45) pinching = false;   // doigts serrés fort = toujours un pincement, pas un poing
-    if (pinching) lastPinchT = millis();
 
     twoHand = null;
-
-    // effacer : poing bien fermé et tenu, jamais pendant ou juste après un pincement
-    const fistOk = main.fist && !pinching && !menuOpen && !twoHand && millis() - lastPinchT > 500;
-    if (fistOk) {
-      if (!fistStart) fistStart = millis();
-      if (millis() - fistStart > 1200) { ML.clearAll(); fistStart = 0; }
-    } else {
-      fistStart = 0;
-    }
 
     // pincement de la main qui dessine : bouton, barre de la palette ou outil
     const overBtn = buttonAt(screenPt);
@@ -532,7 +520,6 @@
     if (navState === 'move') return 'déplacement';
     if (navState === 'look') return 'regarder autour';
     if (main.peace) return 'V (palette…)';
-    if (fistStart) return 'poing (effacer)';
     if (pinching) return 'outil actif';
     return 'main détectée';
   }
@@ -631,7 +618,6 @@
   function hintText() {
     const f = ML.flashMsg();
     if (f) return f;
-    if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((millis() - fistStart) / 12))} %`;
     if (twoHand) return 'Écarte pour avancer, rapproche pour reculer';
     if (navHint) return navHint;
     if (state.tool === 'place') return custom ? 'Glisse de côté pour tourner, relâche pour poser'
@@ -692,7 +678,7 @@
     for (let i = ordre.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ordre[i], ordre[j]] = [ordre[j], ordre[i]]; }
     if (ML.action) ML.end();
     if (menuOpen) toggleMenu(false);
-    pinching = false; fistStart = 0; cur = null; screenPt = null; joy = null; look = null;
+    pinching = false; cur = null; screenPt = null; joy = null; look = null;
     banc = { ordre, i: 0, phase: 'prep', t: millis(), vus: {}, dernier: '' };
   }
 
@@ -829,7 +815,7 @@
     const L = drawSide === 'right' ? ['droite', 'gauche'] : ['gauche', 'droite'];
     hud.innerHTML =
       `<b>${statusMsg}</b> • ${gesture} • ${ML.items.length} éléments` +
-      `<br><small>une main : pincer = outil, V immobile = palette, poing = vider • deux mains : main ${L[0]} à plat, main ${L[1]} poing = se déplacer, ouverte = tourner • 2 doigts glissés ← annuler, → rétablir</small>`;
+      `<br><small>une main : pincer = outil, V immobile = palette • deux mains : main ${L[0]} à plat, main ${L[1]} poing = se déplacer, ouverte = tourner • 2 doigts glissés ← annuler, → rétablir</small>`;
   }
 
   // sol noir quadrillé, quasi infini : trois grilles centrées sur la caméra (fine et vive près de soi, large au loin).

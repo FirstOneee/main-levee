@@ -4,7 +4,7 @@
 // quand on tourne le téléphone (on ne suit pas les pas, le navigateur ne le permet pas sur iPhone).
 // Main libre devant la caméra : pincer pouce + index = dessiner là où est la main (profondeur = taille de la main),
 //   index + majeur tendus glissés vite vers la gauche = annuler, vers la droite = rétablir,
-//   V tenu immobile = palette, poing tenu = tout effacer.
+//   V tenu immobile = palette. Tout effacer : dans la palette.
 // Au doigt : 1 doigt = dessiner devant le téléphone, 2 doigts = déplacer / agrandir le dessin,
 //   tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
 // Mode pièce (WebXR : Android, ou iPhone via Variant Launch) : le téléphone suit sa position dans la pièce,
@@ -123,7 +123,7 @@
   const toScreen = l => ({ x: l.x * vw * sc + ox, y: l.y * vh * sc + oy });
 
   let hp = null, pinching = false, handDrawing = false, swipe = null;
-  let peaceStart = 0, peaceFired = false, peaceAt = null, fistStart = 0, lastPinchT = -1e9;
+  let peaceStart = 0, peaceFired = false, peaceAt = null;
   const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
 
   function updateHand() {
@@ -131,7 +131,7 @@
     if (!hands.length || !vw) {
       if (handDrawing) ML.end();
       handDrawing = pinching = peaceFired = false;
-      hp = swipe = null; fistStart = peaceStart = 0;
+      hp = swipe = null; peaceStart = 0;
       st.classList.remove('on');
       return null;
     }
@@ -172,13 +172,6 @@
     const was = pinching;
     if (!pinching && c.pinch < 0.3 && !c.fist && !c.peace) pinching = true;
     else if (pinching && c.pinch > 0.45) pinching = false;   // doigts serrés fort = toujours un pincement
-    if (pinching) lastPinchT = now();
-
-    // poing bien fermé et tenu : tout effacer
-    if (c.fist && !pinching && now() - lastPinchT > 500) {
-      if (!fistStart) fistStart = now();
-      if (now() - fistStart > 1200) { ML.clearAll(); fistStart = 0; }
-    } else fistStart = 0;
 
     if (pinching && !was && !fingerDraw && !touchNav) { ML.begin(wp); handDrawing = true; }
     else if (pinching && handDrawing) ML.move(wp);
@@ -288,7 +281,6 @@
     const f = ML.flashMsg();
     if (f) return f;
     if (now() - hintT < 2500) return hintMsg;
-    if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((now() - fistStart) / 12))} %`;
     if (touchNav && touchG && touchG.d0) return `Échelle ×${scene.s.toFixed(2).replace('.', ',')}`;
     const t = ML.toolHint();
     if (t) return t;
