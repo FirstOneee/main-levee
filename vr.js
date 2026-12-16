@@ -672,17 +672,6 @@ function updatePeace(inp) {
   else if (placed() && !inView()) { openInFront(); autoPin = false; anchorHere(); layout(); drawMenu(); flash('Palette ramenée devant toi'); }
 }
 
-// poing tenu 1,2 s : tout effacer (la jauge s'affiche dans la consigne)
-let fistT = 0;
-function updateFist(inp) {
-  if (!inp || !inp.isHand || !inp.fist || action || nav || menu.visible && menuHit(inp.tip).near) { fistT = 0; return; }
-  const now = performance.now();
-  if (!fistT) fistT = now;
-  const k = (now - fistT) / 1200;
-  if (k >= 1) { clearAll(); flash('Tout effacé • glisse 2 doigts vers la gauche pour annuler'); fistT = 0; }
-  else if (drawing.children.length) flash(`Poing tenu : effacement ${Math.round(k * 100)} %`);
-}
-
 function toggleMenu(open = !menuOpen) {
   menuOpen = open;
   if (!open) { tab = null; layout(); }
@@ -1123,7 +1112,6 @@ renderer.setAnimationLoop(() => {
       if (!action && !nav) { if (dir < 0) undo(); else redo(); }
     }
     for (const inp of inputs) updatePeace(inp);
-    updateFist(right);
     updateMenu(left, right);
     updateNav(left, right);
     updateTools(right);

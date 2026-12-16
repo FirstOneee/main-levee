@@ -40,7 +40,7 @@ npm install
 - **Pincer pouce + index** : dessiner avec l'outil choisi.
 - **V (index + majeur) tenu immobile** : ouvrir la palette (sur casque : tourner la paume gauche vers soi).
 - **Index + majeur tendus, glisser vite vers la gauche** : annuler. **Vers la droite** : rétablir.
-- **Poing fermé 1,2 s** : tout effacer.
+- **Tout effacer** : uniquement dans la palette (Outils › Vider, à confirmer).
 - **Distance d'écriture (ordinateur)** : palette, onglet Outils, glissière « Distance » (de 0,5 à 6 m), ou touches **+** / **-**. Casque : Réglages, « Portée » (jusqu'à 1,5 m devant la main).
 - **Casque** : V tenu immobile = le menu s'ouvre devant soi ; un petit menu ouvert reste affiché jusqu'à ce qu'on choisisse quelque chose.
 - **Casque, poser le menu** : pincer la poignée sous la barre (avec n'importe quelle main) et lâcher où on veut, au-dessus de soi ou sur le côté. « Me suit » : il garde sa place par rapport à soi quand on marche ou tourne. « Fixé ici » : il reste dans la pièce. « Au poignet » le remet sur la main. Un V tenu le ramène devant soi s'il est hors de vue.
