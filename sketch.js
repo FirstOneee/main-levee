@@ -1,17 +1,16 @@
 // Main Levée • version ordinateur : dessin 3D à la main (MediaPipe HandLandmarker + p5.js WEBGL, moteur commun moteur.js)
 //
 // On se promène dans un grand espace noir (sol quadrillé quasi infini) avec une caméra libre.
-// Main qui dessine (droite par défaut, inversable dans la palette : Réglages) :
+// Une seule main à l'image : elle dessine (n'importe laquelle) :
 //   pincer pouce + index      -> utiliser l'outil
 //   V tenu immobile (index + majeur) -> ouvrir / fermer la palette
 //   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette,
 //                     pincer une glissière et bouger = régler, pincer le fond de la palette et tirer = faire défiler
 //   poing bien fermé 1,2 s    -> tout effacer
-// Main qui navigue (gauche par défaut) :
+// Deux mains à l'image : on navigue. Une main à plat (la droite par défaut, inversable dans Réglages), l'autre :
 //   poing fermé + bouger      -> se déplacer (comme un joystick : plus on s'éloigne du point de départ, plus on va vite ;
 //                                gauche / droite, haut / bas, et main vers l'écran = avancer, vers soi = reculer)
 //   main ouverte + bouger     -> tourner la tête (regarder à gauche, à droite, en haut, en bas)
-// Les deux mains pincées      -> écarter = avancer, rapprocher = reculer
 // N'importe quelle main : index + majeur tendus, glisser vite vers la gauche -> annuler, vers la droite -> rétablir
 // Téléphone (?ordi) : caméra frontale, téléphone posé face à toi. Au doigt : 1 doigt = regarder autour,
 //   2 doigts = avancer / reculer et se décaler, tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
@@ -41,7 +40,7 @@
   let cur = null;             // curseur lissé : x, y écran + profondeur (mètres devant la caméra)
   let screenPt = null;        // position 2D lissée à l'écran (pour la palette)
   let pinching = false, blocked = false, lastPinchT = -1e9;
-  let navPinch = false, twoHand = null, joy = null, look = null;
+  let twoHand = null, joy = null, look = null, navHint = '';
   let fistStart = 0;
   let peaceStart = 0, peaceFired = false, peaceAt = null;
   let pickOff = null;         // outil qui vise un dessin : décalage entre le curseur et le dessin attrapé
@@ -62,6 +61,7 @@
     hintEl = document.getElementById('hint');
     panel = document.getElementById('menu');
     chip.onclick = () => toggleMenu();
+    applySide();
     bindUI({ panel, get menuOpen() { return menuOpen; }, pressButton, refreshMenu });
     initStudio();
     buildMenu();
@@ -169,7 +169,7 @@
     btn(g, 'redo', '', icon('redo') + 'Rétablir');
     btn(g, 'export', '', icon('export') + 'Exporter');
     btn(g, 'clear', '', icon('trash') + 'Vider');
-    g = group('Réglages <span>l\'autre main sert à se déplacer</span>', 'actions');
+    g = group('Réglages <span>à deux mains : celle-ci à plat, l\'autre déplace</span>', 'actions');
     btn(g, 'hand', '', '');
     buildStudio(group, btn);                        // onglets Objets, Matières, Ambiance, Thème
 
@@ -185,8 +185,15 @@
     refreshMenu();
   }
 
+  // la palette et la pastille d'outil vont du côté de la main qui dessine
+  function applySide() {
+    document.body.classList.toggle('menu-droite', drawSide === 'right');
+    panel.style.left = panel.style.top = panel.style.right = '';
+  }
+
   function movePanel(x, y) {
     const r = panel.getBoundingClientRect();
+    panel.style.right = 'auto';
     panel.style.left = constrain(x - panelDrag.dx, 8, innerWidth - r.width - 8) + 'px';
     panel.style.top = constrain(y - panelDrag.dy, 8, innerHeight - r.height - 8) + 'px';
   }
@@ -200,7 +207,7 @@
       b.classList.toggle('on', on);
       if (kind === 'wire') b.textContent = state.wire ? 'Fil de fer' : 'Plein';
       if (kind === 'clear') { b.innerHTML = icon('trash') + (clearArmed ? 'Sûr ?' : 'Vider'); b.classList.toggle('danger', !!clearArmed); }
-      if (kind === 'hand') b.textContent = `Main qui dessine : ${drawSide === 'right' ? 'droite' : 'gauche'}`;
+      if (kind === 'hand') b.textContent = `Main principale : ${drawSide === 'right' ? 'droite' : 'gauche'}`;
     });
     refreshStudio();
     const label = state.tool === 'place' ? OBJ[state.preset].ico + ' ' + OBJ[state.preset].name
@@ -242,6 +249,7 @@
     if (kind === 'hand') {
       drawSide = drawSide === 'right' ? 'left' : 'right';
       localStorage.setItem('ml-main', drawSide);
+      applySide();
       ML.flash(`Tu dessines avec la main ${drawSide === 'right' ? 'droite' : 'gauche'}`);
     }
     if (kind === 'clear') {
@@ -322,17 +330,17 @@
   // qui dessine, qui navigue : avec deux mains, la position à l'image (la webcam n'est pas en miroir :
   // ta main droite est à gauche de l'image brute) ; avec une seule, l'étiquette de MediaPipe
   // (calculée pour une image en miroir, donc inversée ici : « Left » = ta main droite)
+  // Une seule main à l'image : c'est toujours elle qui dessine (plus d'erreur de main possible).
+  // Deux mains : on navigue. La position à l'image dit qui est qui (webcam pas en miroir : ta main droite est à gauche
+  // de l'image brute). La main qui dessine (droite par défaut) se pose à plat, l'autre déplace la caméra.
+  // Palette ouverte ou trait en cours : la main qui dessine garde la main, l'autre est ignorée.
   function roles(list) {
-    let right = null, left = null;
-    if (list.length >= 2) {
-      const s = list.slice().sort((a, b) => a.h[0].x - b.h[0].x);
-      right = s[0]; left = s[1];
-    } else if (list.length === 1) {
-      const c = list[0];
-      const side = c.label === 'Left' ? 'right' : c.label === 'Right' ? 'left' : drawSide;
-      if (side === 'right') right = c; else left = c;
-    }
-    return drawSide === 'right' ? { main: right, nav: left } : { main: left, nav: right };
+    if (!list.length) return { main: null, nav: null, anchor: null };
+    if (list.length === 1) return { main: list[0], nav: null, anchor: null };
+    const s = list.slice().sort((a, b) => a.h[0].x - b.h[0].x);
+    const drawH = drawSide === 'right' ? s[0] : s[1], other = drawSide === 'right' ? s[1] : s[0];
+    if (menuOpen || pinching) return { main: drawH, nav: null, anchor: null };
+    return { main: null, nav: other, anchor: drawH };
   }
 
   // point de pincement en pixels écran
@@ -348,8 +356,25 @@
 
   // ---------- logique des gestes ----------
 
+  // filtre One Euro (Casiez et al.) : coupure qui monte avec la vitesse
+  function oneEuro(minCut, beta) {
+    let x = null, dx = 0, t0 = 0;
+    const a = (cut, dt) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
+    const f = (v, t) => {
+      if (x === null) { x = v; t0 = t; return v; }
+      const dt = Math.max(1e-3, t - t0); t0 = t;
+      dx += a(1, dt) * ((v - x) / dt - dx);
+      x += a(minCut + beta * Math.abs(dx), dt) * (v - x);
+      return x;
+    };
+    f.reset = () => { x = null; dx = 0; };
+    return f;
+  }
+  const fX = oneEuro(1.2, 0.006), fY = oneEuro(1.2, 0.006), fZ = oneEuro(0.6, 0.4);
+
   function resetHand(main, nav) {
     if (!main) {
+      fX.reset(); fY.reset(); fZ.reset();
       ML.end();
       cur = screenPt = pickOff = null;
       swipes[0] = null;
@@ -359,14 +384,15 @@
       pinching = blocked = peaceFired = false;
       fistStart = peaceStart = 0;
     }
-    if (!nav) { joy = look = null; swipes[1] = null; navPinch = false; }
+    if (!nav) { joy = look = null; swipes[1] = null; }
     if (!main || !nav) twoHand = null;
   }
 
   function updateGestures(dt) {
     const list = hands.map((h, i) => ({ ...classify(h), label: labels[i] || '' }));
-    const { main, nav } = roles(list);
+    const { main, nav, anchor } = roles(list);
     resetHand(main, nav);
+    navHint = '';
     if (!main && !nav) return 'aucune main';
 
     // annuler / rétablir : index + majeur tendus (pouce écarté), la main glisse vite vers la gauche ou la droite
@@ -387,7 +413,9 @@
 
     // ----- main qui navigue : poing = se déplacer, main ouverte = tourner la tête -----
     let navState = '';
-    if (nav && !menuOpen) {
+    const flat = anchor && anchor.palm;                                    // l'autre main posée à plat : on peut naviguer
+    if (nav && !flat) { joy = null; look = null; navHint = 'Pose une main à plat, l\'autre déplace'; }
+    if (nav && flat && !menuOpen) {
       const p = { x: (1 - nav.h[9].x) * aspect(), y: nav.h[9].y };      // repère écran : x vers ta droite
       if (nav.fist) {
         look = null;
@@ -400,22 +428,27 @@
       } else {
         joy = null;
         if (nav.palm) {
-          if (look) {
-            tYaw -= (p.x - look.x) * PI * 1.6;
-            tPitch = constrain(tPitch + (p.y - look.y) * PI * 1.6, -1.35, 1.35);
+          // position lissée ; la vue ne tourne qu'une fois la main sortie d'une petite zone morte (une main qui tremble ne fait rien)
+          if (!look) look = { x: p.x, y: p.y, ax: p.x, ay: p.y, on: false, still: 0 };
+          const nx = lerp(look.x, p.x, 0.35), ny = lerp(look.y, p.y, 0.35);
+          if (!look.on && Math.hypot(nx - look.ax, ny - look.ay) > 0.035) look.on = true;
+          if (look.on) {
+            tYaw -= (nx - look.x) * PI * 1.6;
+            tPitch = constrain(tPitch + (ny - look.y) * PI * 1.6, -1.35, 1.35);
+            look.still = Math.hypot(nx - look.x, ny - look.y) < 0.0015 ? look.still + dt : 0;
+            if (look.still > 0.3) { look.on = false; look.ax = nx; look.ay = ny; }   // main arrêtée : zone morte à nouveau
           }
-          look = p;
-          navState = 'look';
+          look.x = nx; look.y = ny;
+          navState = look.on ? 'look' : '';
         } else look = null;
       }
-      // pincement de la main qui navigue : sert au zoom à deux mains
-      if (!navPinch && nav.pinch < 0.3 && !nav.fist) navPinch = true;
-      else if (navPinch && nav.pinch > 0.45) navPinch = false;
+      navHint = navState === 'move' ? 'Déplacement : éloigne le poing pour aller plus vite'
+        : navState === 'look' ? 'Regarde autour' : 'Poing = se déplacer, main ouverte = tourner';
     }
     if (!main) {
       if (navState === 'move') return 'déplacement';
       if (navState === 'look') return 'regarder autour';
-      return nav ? 'main de navigation' : 'aucune main';
+      return nav ? (flat ? 'deux mains : navigation' : 'deux mains : une à plat') : 'aucune main';
     }
 
     // palette : V tenu immobile 0,5 s pour ouvrir / fermer
@@ -431,33 +464,21 @@
     // curseur au point de pincement de la main qui dessine ; profondeur d'après la taille de la main
     const sp = pinchScreen(main);
     const depth = REACH - map(main.scale, 0.12, 0.32, -0.5, 0.5, true);
+    // filtre « One Euro » : lisse fort quand la main va lentement (plus de tremblement), suit vite quand elle accélère
+    const tNow = millis() / 1000;
     if (!cur) cur = { x: sp.x, y: sp.y, z: depth };
-    cur.x = lerp(cur.x, sp.x, 0.4);
-    cur.y = lerp(cur.y, sp.y, 0.4);
-    cur.z = lerp(cur.z, depth, 0.15);              // profondeur bruitée, lissée plus fort
+    cur.x = fX(sp.x, tNow);
+    cur.y = fY(sp.y, tNow);
+    cur.z = fZ(depth, tNow);
     screenPt = screenPt ? { x: lerp(screenPt.x, sp.x, 0.4), y: lerp(screenPt.y, sp.y, 0.4) } : sp;
 
     // pincement avec hystérésis
     const was = pinching;
     if (!pinching && main.pinch < 0.3 && !main.fist && !main.peace) pinching = true;
-    else if (pinching && (main.pinch > 0.45 || main.fist)) pinching = false;
+    else if (pinching && main.pinch > 0.45) pinching = false;   // doigts serrés fort = toujours un pincement, pas un poing
     if (pinching) lastPinchT = millis();
 
-    // deux mains pincées : écarter = avancer, rapprocher = reculer
-    if (pinching && navPinch && !menuOpen) {
-      const navPt = pinchScreen(nav), d = Math.hypot(sp.x - navPt.x, sp.y - navPt.y);
-      if (!twoHand) {
-        if (ML.action) { if (millis() - ML.actionT < 400) ML.cancel(); else ML.end(); }
-        endCustom();   // trait à peine commencé : on l'oublie
-        blocked = true;
-        twoHand = { d0: Math.max(d, 20), p0: tCamP.slice() };
-      }
-      const k = constrain(d / twoHand.d0 - 1, -1, 2) * 2;
-      tCamP = V.addS(twoHand.p0, camBasis().f, k);
-      tCamP[1] = Math.max(0.15, tCamP[1]);
-    } else {
-      twoHand = null;
-    }
+    twoHand = null;
 
     // effacer : poing bien fermé et tenu, jamais pendant ou juste après un pincement
     const fistOk = main.fist && !pinching && !menuOpen && !twoHand && millis() - lastPinchT > 500;
@@ -473,7 +494,7 @@
     const overGrip = !overBtn && gripAt(screenPt);
     const overSlider = !overBtn && !overGrip ? sliderAt(screenPt) : null;
     if (pinching && !was) {
-      blocked = menuOpen || navPinch || !!twoHand;   // palette ouverte : pincer = cliquer, jamais dessiner
+      blocked = menuOpen;   // palette ouverte : pincer = cliquer, jamais dessiner
       if (overBtn) { if (!overBtn.disabled) pressButton(overBtn.dataset.kind, overBtn.dataset.val); }
       else if (overGrip) {
         const r = panel.getBoundingClientRect();
@@ -606,7 +627,7 @@
     if (f) return f;
     if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((millis() - fistStart) / 12))} %`;
     if (twoHand) return 'Écarte pour avancer, rapproche pour reculer';
-    if (joy) return 'Déplacement : éloigne le poing pour aller plus vite';
+    if (navHint) return navHint;
     if (state.tool === 'place') return custom ? 'Glisse de côté pour tourner, relâche pour poser'
       : 'Pince pour poser : ' + OBJ[state.preset].name.toLowerCase() + ' (au sol, ou sur un meuble)';
     if (state.tool === 'paint') return custom ? 'Passe sur d\'autres dessins pour les peindre aussi' : 'Pince un dessin pour lui donner la matière';
@@ -668,7 +689,7 @@
     }
 
     // consigne près du curseur
-    const hint = !menuOpen && (screenPt || joy || ML.flashMsg()) ? hintText() : '';
+    const hint = !menuOpen && (screenPt || navHint || ML.flashMsg()) ? hintText() : '';
     hintEl.style.display = hint ? 'block' : 'none';
     if (hint) {
       hintEl.textContent = hint;
@@ -680,7 +701,7 @@
     const L = drawSide === 'right' ? ['droite', 'gauche'] : ['gauche', 'droite'];
     hud.innerHTML =
       `<b>${statusMsg}</b> • ${gesture} • ${ML.items.length} éléments` +
-      `<br><small>main ${L[0]} : pincer = outil, V immobile = palette, poing = vider • main ${L[1]} : poing = se déplacer, ouverte = tourner • 2 doigts glissés ← annuler, → rétablir</small>`;
+      `<br><small>une main : pincer = outil, V immobile = palette, poing = vider • deux mains : main ${L[0]} à plat, main ${L[1]} poing = se déplacer, ouverte = tourner • 2 doigts glissés ← annuler, → rétablir</small>`;
   }
 
   // sol noir quadrillé, quasi infini : trois grilles centrées sur la caméra (fine et vive près de soi, large au loin).
