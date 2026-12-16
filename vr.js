@@ -17,6 +17,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import {
   state, drawing, zs, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
@@ -24,7 +25,7 @@ import {
 } from './core3d.js';
 import {
   settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
-  BG_COLORS, setHaptic, followSun,
+  BG_COLORS, setHaptic, followSun, DECORS, loadDecor, decorThumb,
 } from './reglages.js';
 
 
@@ -56,7 +57,25 @@ env.add(new THREE.GridHelper(10, 40, 0x334466, 0x1c2233));
 scene.add(env);
 scene.add(drawing, guides);
 let inAR = false;
-const applyEnv = () => { env.visible = !inAR && settings.grid; };   // grille au sol : en VR seulement, si elle est demandée
+// grille au sol et décor : en VR seulement (en passthrough, on voit sa vraie pièce)
+const applyEnv = () => { env.visible = !inAR && settings.grid; applyDecor(); };
+// décor 360° posé au sol (GroundedSkybox) : le sol de la photo est sous nos pieds, pas à l'infini
+let sky = null, skyKey = 'none';
+async function applyDecor() {
+  const key = inAR ? 'none' : settings.decor;
+  if (key === skyKey) return;
+  skyKey = key;
+  if (sky) { scene.remove(sky); sky.geometry.dispose(); sky.material.dispose(); sky = null; }
+  const def = DECORS.find(d => d.key === key);
+  if (!def || key === 'none') return;
+  let tex;
+  try { tex = await loadDecor(key); } catch { return; }
+  if (skyKey !== key) return;                                 // on a changé d'avis pendant le chargement
+  sky = new GroundedSkybox(tex, def.h, def.r);
+  sky.position.y = def.h - 0.01;
+  sky.renderOrder = -1;
+  scene.add(sky);
+}
 onSettings(applyEnv);
 // ombres au sol : un plan invisible qui ne garde que l'ombre (marche aussi sur le vrai sol en passthrough)
 const shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.32 }));
@@ -289,10 +308,16 @@ function layout() {
         add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
       y += 80;
       slider('menuScale', 'PALETTE');
-      const w4 = (IN - 36) / 4;
-      BG_COLORS.forEach(([c, l], i) => add({ kind: 'bgc', val: c, label: l, x: x0 + i * (w4 + 12), y, w: w4, h: 56 }));
-      y += 76;
     } else if (spage === 'world') {
+      sec('DÉCOR', 'en mode VR');
+      const w5 = (IN - 48) / 5;
+      DECORS.forEach((d, i) => add({ kind: 'decor', val: d.key, label: d.name, x: x0 + i * (w5 + 12), y, w: w5, h: 96 }));
+      y += 108;
+      if (settings.decor === 'none') {
+        const w4 = (IN - 36) / 4;
+        BG_COLORS.forEach(([c, l], i) => add({ kind: 'bgc', val: c, label: l, x: x0 + i * (w4 + 12), y, w: w4, h: 52 }));
+        y += 72;
+      }
       sec('MONDE', 'pour poser, caler et empiler');
       [['collision', 'Collisions', 'Un dessin déplacé bute contre les autres et le sol'],
         ['gravity', 'Gravité', 'Ce que tu lâches tombe et s\'empile (pas les traits)'],
@@ -345,6 +370,23 @@ scene.add(menu);
 
 let hover = null, lastPoke = 0, clearArmed = 0, menuOpen = false, openT = 0;
 let pinned = false, drag = null, handMode = false;
+
+// vignettes des décors (chargées une fois, puis le menu se redessine)
+const thumbs = {};
+DECORS.forEach(d => decorThumb(d.key).then(c => { if (c) { thumbs[d.key] = c; drawMenu(); } }).catch(() => {}));
+
+let slots = [];
+function refreshSlots() { slots = Array.from({ length: SLOTS }, (_, i) => slotInfo(i + 1)); }
+// confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit
+let armed = null;
+const armKey = b => b.kind + ':' + (b.val ?? '');
+const isArmed = b => (b.kind === 'clear' && !!clearArmed) || (!!armed && armed.key === armKey(b) && performance.now() - armed.t < 2500);
+function confirmFirst(b, needed) {
+  if (!needed || isArmed(b)) { armed = null; return true; }
+  armed = { key: armKey(b), t: performance.now() };
+  sfx('click');
+  return false;
+}
 
 function drawIcon(g, name, cx, cy, size, color) {
   if (!ICON2D[name]) return;
@@ -473,6 +515,17 @@ function drawMenu() {
         const on = b.kind === 'seg' ? spage === b.val : !!settings[b.val];
         rr(b.x, b.y, b.w, b.h, 20, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
         txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : b.kind === 'seg' ? UI.ink : UI.muted, 'center');
+      } else if (b.kind === 'decor') {
+        // vignette du panorama, nom en bas
+        const on = settings.decor === b.val, th = thumbs[b.val];
+        g.save();
+        g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 18); g.clip();
+        if (th) g.drawImage(th, b.x, b.y, b.w, b.h);
+        else { g.fillStyle = b.val === 'none' ? settings.bg : UI.soft; g.fillRect(b.x, b.y, b.w, b.h); }
+        g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(b.x, b.y + b.h - 34, b.w, 34);
+        g.restore();
+        txt(b.label, cx, b.y + b.h - 17, `${on ? 600 : 500} 19px system-ui`, '#fff', 'center');
+        rr(b.x, b.y, b.w, b.h, 18, null, on ? UI.blue : isHover ? UI.ink : 'rgba(0,0,0,0.12)', on ? 6 : 2);
       } else if (b.kind === 'bgc') {
         const on = settings.bg === b.val, light = b.val === '#e8e4dc';
         rr(b.x, b.y, b.w, b.h, 18, b.val, on ? UI.blue : 'rgba(0,0,0,0.12)', on ? 6 : 2);
@@ -580,18 +633,6 @@ function exportScene() {
 }
 
 // emplacements de sauvegarde, relus quand le menu Réglages s'ouvre ou après une sauvegarde
-let slots = [];
-function refreshSlots() { slots = Array.from({ length: SLOTS }, (_, i) => slotInfo(i + 1)); }
-// confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit
-let armed = null;
-const armKey = b => b.kind + ':' + (b.val ?? '');
-const isArmed = b => (b.kind === 'clear' && !!clearArmed) || (!!armed && armed.key === armKey(b) && performance.now() - armed.t < 2500);
-function confirmFirst(b, needed) {
-  if (!needed || isArmed(b)) { armed = null; return true; }
-  armed = { key: armKey(b), t: performance.now() };
-  sfx('click');
-  return false;
-}
 
 function pressButton(b) {
   const { kind, val } = b;
@@ -600,6 +641,7 @@ function pressButton(b) {
   if (kind === 'toggle') setSetting(val, !settings[val]);
   if (kind === 'seg') { spage = val; layout(); }
   if (kind === 'bgc') setSetting('bg', val);
+  if (kind === 'decor') { setSetting('decor', val); layout(); }
   if (kind === 'json') exportFile();
   if (kind === 'save' && confirmFirst(b, !(slots[val - 1] || {}).empty)) { saveSlot(val); refreshSlots(); }
   if (kind === 'load' && !(slots[val - 1] || {}).empty && confirmFirst(b, drawing.children.length > 0)) loadSlot(val);

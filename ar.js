@@ -20,6 +20,7 @@ import {
 } from './core3d.js';
 import {
   settings, setSetting, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, importFile, resumeAuto,
+  DECORS, loadDecor, decorThumb,
 } from './reglages.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -568,6 +569,7 @@ async function startRoom() {
     renderer.xr.setReferenceSpaceType('local');
     await renderer.xr.setSession(session);
     xrOn = true;
+    applyDecor();                                     // mode pièce : on voit la vraie pièce, pas le décor
     $('start').remove();
     if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
     session.addEventListener('end', () => location.reload());
@@ -883,3 +885,32 @@ $('importFile').onchange = async e => {
 
 // reprise du dessin précédent (sauvegarde auto), si le réglage est activé
 resumeAuto();
+
+// ---------- décor : un panorama 360° à la place de l'image de la caméra ----------
+// Le gyroscope fait toujours tourner la vue : on regarde autour de soi dans le décor. En mode pièce, la vraie pièce reste.
+let decorShown = 'none';
+async function applyDecor() {
+  const key = xrOn ? 'none' : settings.decor;
+  if (key === decorShown) return;
+  decorShown = key;
+  video.style.visibility = key === 'none' ? '' : 'hidden';    // la vidéo continue (détection des mains), on ne la voit plus
+  if (key === 'none') { scene.background = null; return; }
+  try {
+    const tex = await loadDecor(key);
+    if (decorShown === key) scene.background = tex;
+  } catch { /* décor introuvable : message déjà affiché */ }
+}
+function renderDecors() {
+  const box = $('decors');
+  box.innerHTML = '';
+  DECORS.forEach(d => {
+    const b = document.createElement('button');
+    b.className = 'decor' + (settings.decor === d.key ? ' on' : '');
+    b.innerHTML = `<span>${d.name}</span>`;
+    decorThumb(d.key).then(c => { if (c) b.style.backgroundImage = `url(${c.toDataURL('image/jpeg', 0.8)})`; }).catch(() => {});
+    b.onclick = () => { setSetting('decor', d.key); applyDecor(); renderDecors(); };
+    box.appendChild(b);
+  });
+}
+renderDecors();
+applyDecor();

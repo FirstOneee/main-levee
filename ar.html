@@ -89,6 +89,11 @@
     .page[data-page=settings]{max-height:52vh;overflow-y:auto;touch-action:pan-y;margin-right:-6px;padding-right:6px}
     .page[data-page=settings] .slider{margin-bottom:8px}
     .page .note{margin:6px 4px 0;color:var(--muted);font:400 11px/1.4 system-ui}
+    #decors{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+    .decor{height:58px;border-radius:12px;background:#222 center/cover;position:relative;overflow:hidden;
+      box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18)}
+    .decor span{position:absolute;left:0;right:0;bottom:0;padding:3px 2px;background:rgba(0,0,0,.5);font:600 10px system-ui}
+    .decor.on{box-shadow:0 0 0 2px #111,0 0 0 4px var(--text)}
     .slot{display:flex;align-items:center;gap:6px;margin-bottom:6px}
     .slot b{width:22px;text-align:center;font:600 14px ui-monospace,monospace}
     .slot span{flex:1;min-width:0;font:500 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -186,6 +191,8 @@
       <label class="slider">Soleil<input id="sSun" type="range" min="0" max="355" step="5"><output></output></label>
       <div class="sub">Affichage</div>
       <div class="row"><button class="pill" id="tHints">Consignes</button><button class="pill" id="tHaptics">Vibrations</button></div>
+      <div class="sub">Décor (remplace la caméra)</div>
+      <div id="decors"></div>
       <div class="sub">Monde</div>
       <div class="row"><button class="pill" id="tCollide">Collisions</button><button class="pill" id="tGravity">Gravité</button><button class="pill" id="tSnap">Grille 5 cm</button></div>
       <p class="note">Collisions : un dessin déplacé bute contre les autres et le sol. Gravité : ce que tu lâches tombe et s'empile (pas les traits). Grille : formes et déplacements tous les 5 cm.</p>

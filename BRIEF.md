@@ -67,8 +67,8 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 - **Modèles de référence** (onglet Formes, aussi sur téléphone) : mannequin, chaise, canapé, renard. Posés au sol à 1,2 m, à 35 % d'opacité, pour dessiner par-dessus ; on les déplace, duplique, gomme ou annule comme un dessin. Fichiers dans `modeles/` (CC-BY 4.0, crédits dans `modeles/CREDITS.md`).
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
 - **Réglages** (5e onglet de la barre, aussi sur téléphone), en trois pages :
-  - *Son et vue* : volume (0 = coupé), lumière (force, part d’ambiance, orientation du soleil), grille au sol, consignes, ombres des dessins au sol (aussi sur le vrai sol en passthrough), vibrations des manettes, mode gaucher (on dessine de la main gauche, le menu passe au poignet droit), taille de la palette, couleur du fond en VR (nuit, ardoise, papier, bleu).
-  - *Monde* : **collisions** (un dessin qu’on déplace bute contre les autres et le sol, et glisse le long), **gravité** (ce qu’on lâche et les formes posées tombent et s’empilent ; les traits restent en l’air), **aimant à la grille** (formes, règle et déplacements tous les 5 cm). Chacun s’active ou non.
+  - *Son et vue* : volume (0 = coupé), lumière (force, part d’ambiance, orientation du soleil), grille au sol, consignes, ombres des dessins au sol (aussi sur le vrai sol en passthrough), vibrations des manettes, mode gaucher (on dessine de la main gauche, le menu passe au poignet droit), taille de la palette.
+  - *Monde* : **décor 360°** en mode VR (Atelier d’artiste, Loft, Ciel, Crépuscule ; le sol de la photo est posé au vrai sol), couleur du fond quand il n’y a pas de décor, **collisions** (un dessin qu’on déplace bute contre les autres et le sol, et glisse le long), **gravité** (ce qu’on lâche et les formes posées tombent et s’empilent ; les traits restent en l’air), **aimant à la grille** (formes, règle et déplacements tous les 5 cm). Chacun s’active ou non.
   - *Sauvegardes* : sauvegarde auto, trois emplacements (Sauver / Charger, avec confirmation avant de remplacer), export en fichier `.json` ; le téléphone peut aussi ouvrir un fichier `.json`.
   - Les réglages et les sauvegardes restent dans le navigateur de l’appareil. Aperçu sans casque : `vr.html?apercu=settings`.
 
@@ -92,6 +92,7 @@ Le téléphone et le casque exigent HTTPS (sinon pas d'accès à la caméra). Le
 
 ## Limites actuelles
 
+- Décors : panoramas de Poly Haven (CC0), réduits à 4096 × 2048, dans `decors/` (crédits dans `decors/CREDITS.md`). Sur téléphone, le décor remplace l’image de la caméra (le gyroscope fait toujours tourner la vue) ; en mode pièce, on revoit la vraie pièce.
 - Les sauvegardes restent dans le navigateur de l’appareil : pour passer du casque au téléphone, il faut exporter puis ouvrir un fichier `.json`. La version webcam ne sauvegarde pas encore.
 - Sur ordinateur, la profondeur reste approximative, car une webcam ne mesure pas la distance.
 - La version casque est pensée pour les droitiers (dessin à droite, menu à gauche).

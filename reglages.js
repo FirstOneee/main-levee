@@ -27,6 +27,7 @@ export const DEFAULTS = {
   shadows: false,     // casque : ombres des dessins au sol (aussi sur le vrai sol en passthrough)
   bg: '#0c0c10',      // casque, mode VR : couleur du fond
   menuScale: 1,       // casque : taille de la palette
+  decor: 'none',      // décor 360° (casque en mode VR ; téléphone : remplace l'image de la caméra)
 };
 export const BG_COLORS = [['#0c0c10', 'Nuit'], ['#2b2e36', 'Ardoise'], ['#e8e4dc', 'Papier'], ['#0f2236', 'Bleu']];
 export const settings = { ...DEFAULTS };
@@ -211,4 +212,46 @@ export async function resumeAuto() {
   const ok = await loadData(d, 'Dessin précédent');
   if (ok) flash('Dessin précédent repris');
   return ok;
+}
+
+// ---------- décors : panoramas 360° de Poly Haven (CC0), dans decors/ ----------
+// h : hauteur de l'appareil photo à la prise de vue (le sol de l'image se pose au vrai sol), r : rayon de la bulle
+export const DECORS = [
+  { key: 'none', name: 'Aucun' },
+  { key: 'atelier', name: 'Atelier', h: 1.6, r: 7 },
+  { key: 'loft', name: 'Loft', h: 1.6, r: 7 },
+  { key: 'ciel', name: 'Ciel', h: 4, r: 60 },
+  { key: 'crepuscule', name: 'Crépuscule', h: 4, r: 60 },
+];
+const decorURL = key => new URL(`decors/${key}.jpg`, import.meta.url).href;
+const decorCache = {};
+// texture du décor (chargée une fois)
+export function loadDecor(key) {
+  if (!decorCache[key]) {
+    decorCache[key] = new THREE.TextureLoader().loadAsync(decorURL(key)).then(t => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.mapping = THREE.EquirectangularReflectionMapping;
+      return t;
+    }).catch(e => { delete decorCache[key]; flash('Décor introuvable'); throw e; });
+  }
+  return decorCache[key];
+}
+// petite vignette (canvas 240 × 120) pour les boutons
+const thumbCache = {};
+export function decorThumb(key) {
+  if (key === 'none') return Promise.resolve(null);
+  if (!thumbCache[key]) {
+    thumbCache[key] = new Promise((ok, ko) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = 240; c.height = 120;
+        c.getContext('2d').drawImage(img, 0, img.height * 0.2, img.width, img.height * 0.6, 0, 0, 240, 120);   // bande de l'horizon
+        ok(c);
+      };
+      img.onerror = ko;
+      img.src = decorURL(key);
+    });
+  }
+  return thumbCache[key];
 }
