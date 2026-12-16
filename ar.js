@@ -171,7 +171,7 @@
     // pincement pouce + index avec hystérésis
     const was = pinching;
     if (!pinching && c.pinch < 0.3 && !c.fist && !c.peace) pinching = true;
-    else if (pinching && (c.pinch > 0.45 || c.fist)) pinching = false;
+    else if (pinching && c.pinch > 0.45) pinching = false;   // doigts serrés fort = toujours un pincement
     if (pinching) lastPinchT = now();
 
     // poing bien fermé et tenu : tout effacer

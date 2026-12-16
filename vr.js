@@ -287,6 +287,8 @@ function layout() {
     add({ kind: 'clear', label: 'Vider', x: x0, y, w, h: 76 });
     add({ kind: 'export', label: 'Exporter', x: x0 + w + 12, y, w, h: 76 });
     y += 96;
+    add({ kind: 'quit', label: 'Quitter la VR', x: x0, y, w: IN, h: 76 });   // sans manette, pas d'autre moyen simple de sortir
+    y += 96;
   } else if (tab === 'settings') {
     // trois pages : son et vue, monde (collisions, gravité, grille), sauvegardes
     const sec = (label, note = '') => { add({ kind: 'label', label, note, x: x0, y, w: IN, h: 40 }); y += 52; };
@@ -369,7 +371,7 @@ const menu = new THREE.Mesh(
 menu.visible = false;
 scene.add(menu);
 
-let hover = null, lastPoke = 0, clearArmed = 0, menuOpen = false, openT = 0;
+let hover = null, lastPoke = 0, clearArmed = 0, quitArmed = 0, menuOpen = false, openT = 0;
 let pinned = false, drag = null, handMode = false;
 
 // vignettes des décors (chargées une fois, puis le menu se redessine)
@@ -381,7 +383,7 @@ function refreshSlots() { slots = Array.from({ length: SLOTS }, (_, i) => slotIn
 // confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit
 let armed = null;
 const armKey = b => b.kind + ':' + (b.val ?? '');
-const isArmed = b => (b.kind === 'clear' && !!clearArmed) || (!!armed && armed.key === armKey(b) && performance.now() - armed.t < 2500);
+const isArmed = b => (b.kind === 'clear' && !!clearArmed) || (b.kind === 'quit' && !!quitArmed) || (!!armed && armed.key === armKey(b) && performance.now() - armed.t < 2500);
 function confirmFirst(b, needed) {
   if (!needed || isArmed(b)) { armed = null; return true; }
   armed = { key: armKey(b), t: performance.now() };
@@ -545,7 +547,7 @@ function drawMenu() {
         const fg = armed ? '#fff' : on ? UI.blue : off ? UI.muted : UI.ink;
         g.font = '500 24px system-ui';
         const tw = g.measureText(text).width;
-        const ic = { clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1', save: 'save', load: 'load', json: 'export' }[b.kind];
+        const ic = { quit: 'close', clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1', save: 'save', load: 'load', json: 'export' }[b.kind];
         if (b.w >= 200) { drawIcon(g, ic, cx - tw / 2 - 8, cy, 30, fg); txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg); }
         else txt(text, cx, cy, '500 22px system-ui', fg, 'center');
       }
@@ -587,7 +589,7 @@ function menuHit(p) {
 function setTab(v) {
   tab = v;
   openT = performance.now();
-  clearArmed = 0;
+  clearArmed = 0; quitArmed = 0;
   layout();
   drawMenu();
 }
@@ -604,7 +606,7 @@ if (apercu !== null) {
 function toggleMenu(open = !menuOpen) {
   menuOpen = open;
   if (!open) { tab = null; layout(); }
-  clearArmed = 0;
+  clearArmed = 0; quitArmed = 0;
   drawMenu();
 }
 
@@ -638,6 +640,7 @@ function exportScene() {
 function pressButton(b) {
   const { kind, val } = b;
   if (kind !== 'clear') clearArmed = 0;
+  if (kind !== 'quit') quitArmed = 0;
   if (!['undo', 'redo', 'clear', 'save', 'load', 'header', 'label', 'slot'].includes(kind)) sfx('click');
   if (kind === 'toggle') setSetting(val, !settings[val]);
   if (kind === 'seg') { spage = val; layout(); }
@@ -676,6 +679,11 @@ function pressButton(b) {
     const at = head.clone().addScaledVector(d, 0.45);
     at.y -= 0.2;
     setMirror(!mirror.on, at, new THREE.Vector3(-d.z, 0, d.x));
+  }
+  if (kind === 'quit') {
+    // deux touches pour ne pas sortir par erreur ; le dessin reste (sauvegarde auto si activée)
+    if (quitArmed && performance.now() - quitArmed < 2500) { quitArmed = 0; const se = renderer.xr.getSession(); if (se) se.end(); }
+    else quitArmed = performance.now();
   }
   if (kind === 'clear') {
     if (clearArmed && performance.now() - clearArmed < 2500) { clearAll(); clearArmed = 0; }
@@ -722,6 +730,7 @@ function updateMenu(left, right) {
   menu.updateMatrixWorld();
 
   if (clearArmed && now - clearArmed > 2500) { clearArmed = 0; drawMenu(); }
+  if (quitArmed && now - quitArmed > 2500) { quitArmed = 0; drawMenu(); }
   if (armed && now - armed.t > 2500) { armed = null; drawMenu(); }
   if (PANEL && now - openT < 240) drawMenu();      // animation d'ouverture
 
