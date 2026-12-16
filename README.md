@@ -38,8 +38,8 @@ npm install
 ## Les gestes en bref
 
 - **Pincer pouce + index** : dessiner avec l'outil choisi.
-- **V (index + majeur) tenu** : ouvrir la palette (sur casque : tourner la paume gauche vers soi).
-- **Pincer pouce + majeur** : annuler.
+- **V (index + majeur) tenu immobile** : ouvrir la palette (sur casque : tourner la paume gauche vers soi).
+- **Index + majeur tendus, glisser vite vers la gauche** : annuler. **Vers la droite** : rétablir.
 - **Autre main ouverte qui bouge** : tourner autour du dessin. **Autre main pincée** : déplacer la scène.
 - **Deux mains pincées** : écarter pour zoomer, rapprocher pour dézoomer.
 - **Poing fermé 1,2 s** : tout effacer.

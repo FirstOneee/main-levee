@@ -3,7 +3,8 @@
 // La caméra arrière filme la pièce, le gyroscope oriente la vue : les dessins restent accrochés à leur place
 // quand on tourne le téléphone (on ne suit pas les pas, le navigateur ne le permet pas sur iPhone).
 // Main libre devant la caméra : pincer pouce + index = dessiner là où est la main (profondeur = taille de la main),
-//   pouce + majeur = annuler, V tenu = palette, poing tenu = tout effacer.
+//   index + majeur tendus glissés vite vers la gauche = annuler, vers la droite = rétablir,
+//   V tenu immobile = palette, poing tenu = tout effacer.
 // Au doigt : 1 doigt = dessiner devant le téléphone, 2 doigts = déplacer / agrandir le dessin,
 //   tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
 // Mode pièce (WebXR : Android, ou iPhone via Variant Launch) : le téléphone suit sa position dans la pièce,
@@ -138,22 +139,22 @@ function classify(h) {
   return {
     h, scale, idx,
     pinch: vd(h[4], h[8]) / scale,
-    mid: vd(h[4], h[12]) / scale,
     fist: curled && vd(h[8], palmC) < scale * 0.6,     // poing : jamais confondu avec un pincement (index sorti)
     peace: idx && mid && !ring && !pink,
   };
 }
 const toScreen = l => ({ x: l.x * vw * sc + ox, y: l.y * vh * sc + oy });
 
-let hp = null, pinching = false, handDrawing = false, midPinch = false;
-let peaceStart = 0, peaceFired = false, fistStart = 0, lastPinchT = -1e9;
+let hp = null, pinching = false, handDrawing = false, swipe = null;
+let peaceStart = 0, peaceFired = false, peaceAt = null, fistStart = 0, lastPinchT = -1e9;
+const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
 
 function updateHand() {
   const st = $('status');
   if (!hands.length || !vw) {
     if (handDrawing) end();
-    handDrawing = pinching = midPinch = peaceFired = false;
-    hp = null; fistStart = peaceStart = 0;
+    handDrawing = pinching = peaceFired = false;
+    hp = swipe = null; fistStart = peaceStart = 0;
     st.classList.remove('on');
     return null;
   }
@@ -167,10 +168,27 @@ function updateHand() {
   else { hp.x += (target.x - hp.x) * 0.45; hp.y += (target.y - hp.y) * 0.45; hp.z += (target.z - hp.z) * 0.2; }
   const wp = screenToWorld(hp.x, hp.y, hp.z);
 
-  // V tenu : palette
+  // annuler / rétablir : index + majeur tendus (pouce écarté), la main glisse vite vers la gauche ou la droite
+  if (c.peace && c.pinch > 0.45 && !pinching) {
+    const x = c.h[9].x * vw, t = now();                 // caméra arrière : x vers ta droite
+    if (!swipe) swipe = { x0: x, t0: t, done: false };
+    else if (!swipe.done) {
+      if (t - swipe.t0 > SWIPE_MS) { swipe.x0 = x; swipe.t0 = t; }      // trop lent : ce n'est pas un glissé
+      else {
+        const dx = (x - swipe.x0) / c.scale;
+        if (Math.abs(dx) > SWIPE_DIST) {
+          swipe.done = peaceFired = true;                // un glissé n'ouvre jamais la palette
+          if (!handDrawing && !fingerDraw) { if (dx < 0) undo(); else redo(); }
+        }
+      }
+    }
+  } else swipe = null;
+
+  // V tenu immobile 0,5 s : palette
   if (c.peace) {
-    if (!peaceStart) peaceStart = now();
-    if (!peaceFired && now() - peaceStart > 400) { togglePanel(); peaceFired = true; }
+    const at = { x: c.h[9].x * vw, y: c.h[9].y * vh };
+    if (!peaceStart || Math.hypot(at.x - peaceAt.x, at.y - peaceAt.y) > c.scale * 0.35) { peaceStart = now(); peaceAt = at; }
+    if (!peaceFired && now() - peaceStart > 500) { togglePanel(); peaceFired = true; }
   } else { peaceStart = 0; peaceFired = false; }
 
   // pincement pouce + index avec hystérésis
@@ -178,11 +196,6 @@ function updateHand() {
   if (!pinching && c.pinch < 0.3 && !c.fist && !c.peace) pinching = true;
   else if (pinching && (c.pinch > 0.45 || c.fist)) pinching = false;
   if (pinching) lastPinchT = now();
-
-  // pouce + majeur : annuler
-  const tap = c.mid < 0.28 && c.pinch > 0.45 && c.idx && !c.fist;
-  if (tap && !midPinch) { midPinch = true; if (!pinching && !handDrawing && !fingerDraw) undo(); }
-  else if (midPinch && c.mid > 0.42) midPinch = false;
 
   // poing bien fermé et tenu : tout effacer
   if (c.fist && !pinching && now() - lastPinchT > 500) {

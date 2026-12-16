@@ -6,7 +6,8 @@
 //   On touche avec l'index droit ; on glisse le doigt sur les curseurs. Pincer la poignée du menu = le poser dans l'espace.
 // Navigation : main gauche pincée = attraper le dessin et le déplacer (plus vite que la main),
 //   les deux mains pincées = écarter pour agrandir, rapprocher pour réduire, tourner autour.
-// Annuler : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X).
+// Annuler / rétablir : index + majeur tendus, glisser vite la main vers la gauche (annuler) ou la droite (rétablir),
+//   n'importe quelle main (manettes : A ou X = annuler, B ou Y = rétablir).
 // Repère 'local-floor' : tout ce qui est dessiné est fixé dans la pièce, rien ne suit la tête.
 
 import * as THREE from 'three';
@@ -70,7 +71,7 @@ for (let i = 0; i < 2; i++) {
   const inp = {
     ctrl, grip, hand, side: null, isHand: false, active: false, tracked: false,
     pressed: false, trigger: false,
-    mid: false, midTap: false, gamepad: null, btnWas: false,
+    two: false, swipe: null, swipeDir: 0, gamepad: null, btnWas: false, btn2Was: false,
     pos: new THREE.Vector3(),    // point d'action lissé (pincement ou bout de manette)
     tip: new THREE.Vector3(),    // bout de l'index (pour toucher la palette)
     wrist: new THREE.Vector3(),
@@ -106,13 +107,12 @@ function updateInput(inp) {
     const d = _a.distanceTo(_b);
     if (!inp.pressed && d < 0.018) inp.pressed = true;          // hystérésis
     else if (inp.pressed && d > 0.032) inp.pressed = false;
-    // annuler : pouce + majeur, index bien écarté (jamais confondu avec dessiner)
-    const md = j['middle-finger-tip'];
-    if (md) {
-      const dm = md.getWorldPosition(_p).distanceTo(_b);
-      if (!inp.mid && dm < 0.02 && d > 0.04) { inp.mid = true; inp.midTap = true; }
-      else if (inp.mid && dm > 0.035) inp.mid = false;
-    }
+    // deux doigts : index + majeur tendus, annulaire et auriculaire repliés, pouce écarté
+    const ext = n => {
+      const t = j[n + '-finger-tip'], m = j[n + '-finger-phalanx-intermediate'];
+      return !!(t && m) && t.getWorldPosition(_p).distanceTo(inp.wrist) > m.getWorldPosition(_i).distanceTo(inp.wrist) * 1.1;
+    };
+    inp.two = d > 0.045 && ext('index') && ext('middle') && !ext('ring') && !ext('pinky');
     target = _a.add(_b).multiplyScalar(0.5);
   } else {
     inp.tracked = true;
@@ -124,8 +124,11 @@ function updateInput(inp) {
     inp.tip.copy(target);
     inp.pressed = inp.trigger;
     const btn = !!(inp.gamepad && inp.gamepad.buttons[4] && inp.gamepad.buttons[4].pressed);   // A ou X
-    if (btn && !inp.btnWas) inp.midTap = true;
+    if (btn && !inp.btnWas) inp.swipeDir = -1;
     inp.btnWas = btn;
+    const btn2 = !!(inp.gamepad && inp.gamepad.buttons[5] && inp.gamepad.buttons[5].pressed);  // B ou Y
+    if (btn2 && !inp.btn2Was) inp.swipeDir = 1;
+    inp.btn2Was = btn2;
   }
   if (!inp.smooth) inp.smooth = target.clone();
   else inp.smooth.lerp(target, 0.5);
@@ -133,6 +136,17 @@ function updateInput(inp) {
 }
 
 const bySide = s => inputs.find(x => x.active && x.tracked && x.side === s);
+
+// glissé à deux doigts : plus de 12 cm vers la gauche ou la droite (vu de la tête) en moins de 450 ms
+const _right = new THREE.Vector3(), _cq = new THREE.Quaternion();
+function updateSwipe(inp) {
+  if (!inp.isHand || !inp.tracked || !inp.two || (menu.visible && menuHit(inp.tip).near)) { inp.swipe = null; return; }
+  const x = inp.wrist.dot(_right), t = performance.now(), s = inp.swipe;
+  if (!s) { inp.swipe = { x0: x, t0: t, done: false }; return; }
+  if (s.done) return;
+  if (t - s.t0 > 450) { s.x0 = x; s.t0 = t; return; }       // trop lent : ce n'est pas un glissé
+  if (Math.abs(x - s.x0) > 0.12) { s.done = true; inp.swipeDir = Math.sign(x - s.x0); }
+}
 
 // paume gauche tournée vers la tête ? renvoie le cosinus (1 = face à toi), ou null avec une manette
 const _i = new THREE.Vector3(), _p = new THREE.Vector3(), _n = new THREE.Vector3(), _h = new THREE.Vector3();
@@ -639,9 +653,14 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting) {
     inputs.forEach(updateInput);
     const left = bySide('left'), right = bySide('right');
-    for (const inp of inputs) if (inp.midTap) {          // pouce + majeur (ou A / X) : annuler
-      inp.midTap = false;
-      if (!action && !nav) undo();
+    renderer.xr.getCamera().getWorldQuaternion(_cq);
+    _right.set(1, 0, 0).applyQuaternion(_cq);
+    for (const inp of inputs) {
+      updateSwipe(inp);
+      if (!inp.swipeDir) continue;                       // glissé à deux doigts (ou A / X, B / Y)
+      const dir = inp.swipeDir;
+      inp.swipeDir = 0;
+      if (!action && !nav) { if (dir < 0) undo(); else redo(); }
     }
     updateMenu(left, right);
     updateNav(left, right);

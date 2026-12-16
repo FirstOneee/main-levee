@@ -2,14 +2,14 @@
 //
 // Main qui dessine (ta main droite, ou la seule main visible) :
 //   pincer pouce + index      -> utiliser l'outil
-//   V tenu (index + majeur)   -> ouvrir / fermer la palette
+//   V tenu immobile (index + majeur) -> ouvrir / fermer la palette
 //   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette
 //   poing bien fermé 1,2 s    -> tout effacer
 // Deuxième main (navigation) :
 //   main ouverte qui bouge    -> tourner autour du dessin
 //   pincer et tirer           -> déplacer la scène
 // Les deux mains pincées      -> écarter = zoomer, rapprocher = dézoomer (et déplacer)
-// N'importe quelle main : petit pincement pouce + majeur -> annuler le dernier élément
+// N'importe quelle main : index + majeur tendus, glisser vite vers la gauche -> annuler, vers la droite -> rétablir
 // Téléphone (même code) : caméra frontale, téléphone posé face à toi. Au doigt : 1 doigt = tourner,
 //   2 doigts = zoomer / déplacer, tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
 // Secours clavier / souris : M palette, C effacer, Z annuler, Y rétablir, 0 recentrer, glisser = tourner, molette = zoom.
@@ -28,7 +28,8 @@ const state = { tool: 'brush', color: COLORS[1], size: 'M', wire: false };
 let video, landmarker, lastT = -1;
 let hands = [];
 let items = [], undoStack = [], redoStack = [], action = null, actionT = 0;
-let midPinch = false, flashText = '', flashT = -1e9;
+let flashText = '', flashT = -1e9;
+let swipes = [null, null];        // glissé à deux doigts, une mémoire par main
 let rotX = -0.35, rotY = 0.5, tRotX = -0.35, tRotY = 0.5;
 const MOBILE = matchMedia('(pointer: coarse)').matches;
 let zoom = 1, tZoom = 1, zoom0 = 1, pan = { x: 0, y: 0 }, tPan = { x: 0, y: 0 };
@@ -38,7 +39,8 @@ let pinching = false, blocked = false, lastPinchT = -1e9;
 let navPinch = false, navGrab = null, twoHand = null;
 let palmPrev = null;
 let fistStart = 0;
-let peaceStart = 0, peaceFired = false;
+let peaceStart = 0, peaceFired = false, peaceAt = null;
+const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
 let menuOpen = false, clearArmed = 0, toolChangedAt = 0;
 let panelDrag = null;
 let hud, dot, chip, hintEl, panel, statusMsg = 'Chargement du modèle…';
@@ -132,7 +134,7 @@ function buildMenu() {
   g = group('Épaisseur');
   Object.entries(SIZES).forEach(([k, w]) => btn(g, 'size', k, `<i style="width:${w + 4}px;height:${w + 4}px"></i>`));
   btn(g, 'wire', '', 'Plein');
-  g = group('Actions <span>pouce + majeur = annuler</span>', 'actions');
+  g = group('Actions <span>2 doigts : ← annuler, → rétablir</span>', 'actions');
   btn(g, 'undo', '', icon('undo') + 'Annuler');
   btn(g, 'redo', '', icon('redo') + 'Rétablir');
   btn(g, 'clear', '', icon('trash') + 'Vider');
@@ -251,7 +253,6 @@ function classify(h) {
   const fist = curled && dist2(h[8], palmC) < scale * 0.6;
   return {
     h, scale, pinch, fist, idx,
-    mid: dist2(h[4], h[12]) / scale,             // pouce -> bout du majeur (geste « annuler »)
     palm: idx && mid && ring && pink && pinch > 0.5,
     peace: idx && mid && !ring && !pink,
   };
@@ -434,7 +435,7 @@ function updateGestures() {
   if (!hands.length) {
     toolEnd();
     cur3d = screenPt = palmPrev = navGrab = twoHand = null;
-    midPinch = false;
+    swipes = [null, null];
     if (panelDrag && !panelDrag.mouse) panelDrag = null;
     pinching = blocked = peaceFired = navPinch = false;
     fistStart = peaceStart = 0;
@@ -445,10 +446,26 @@ function updateGestures() {
   const g = hands.map(classify).sort((a, b) => a.h[0].x - b.h[0].x);
   const main = g[0], nav = g[1] || null;
 
-  // palette : V tenu 0,4 s pour ouvrir / fermer
+  // annuler / rétablir : index + majeur tendus (pouce écarté), la main glisse vite vers la gauche ou la droite
+  g.forEach((c, i) => {
+    if (!c.peace || c.pinch < 0.45 || (i === 0 && pinching)) { swipes[i] = null; return; }
+    const x = (1 - c.h[9].x) * aspect(), t = millis(), s = swipes[i];   // x vers ta droite
+    if (!s) { swipes[i] = { x0: x, t0: t, done: false }; return; }
+    if (s.done) return;
+    if (t - s.t0 > SWIPE_MS) { s.x0 = x; s.t0 = t; return; }          // trop lent : ce n'est pas un glissé
+    const dx = (x - s.x0) / c.scale;
+    if (Math.abs(dx) > SWIPE_DIST) {
+      s.done = true;
+      if (i === 0) peaceFired = true;                                   // un glissé n'ouvre jamais la palette
+      if (!action && !twoHand) { if (dx < 0) undo(); else redo(); }
+    }
+  });
+
+  // palette : V tenu immobile 0,5 s pour ouvrir / fermer
   if (main.peace) {
-    if (!peaceStart) peaceStart = millis();
-    if (!peaceFired && millis() - peaceStart > 400) { toggleMenu(); peaceFired = true; }
+    const at = { x: main.h[9].x * aspect(), y: main.h[9].y };
+    if (!peaceStart || Math.hypot(at.x - peaceAt.x, at.y - peaceAt.y) > main.scale * 0.35) { peaceStart = millis(); peaceAt = at; }
+    if (!peaceFired && millis() - peaceStart > 500) { toggleMenu(); peaceFired = true; }
   } else {
     peaceStart = 0;
     peaceFired = false;
@@ -508,15 +525,6 @@ function updateGestures() {
     palmPrev = p;
   } else {
     palmPrev = null;
-  }
-
-  // annuler : petit pincement pouce + majeur (index tendu, donc jamais confondu avec dessiner ou le poing)
-  const tap = g.some(c => c.mid < 0.28 && c.pinch > 0.45 && c.idx && !c.fist);
-  if (tap && !midPinch) {
-    midPinch = true;
-    if (!pinching && !action && !twoHand) undo();
-  } else if (midPinch && g.every(c => c.mid > 0.42)) {
-    midPinch = false;
   }
 
   // effacer : poing bien fermé et tenu, jamais pendant ou juste après un pincement
@@ -668,7 +676,7 @@ function draw() {
 
   hud.innerHTML =
     `<b>${statusMsg}</b> • ${gesture} • ${items.length} éléments` +
-    `<br><small>pincer = outil • pouce + majeur = annuler • V = palette • autre main : ouverte = tourner, pincée = déplacer • deux mains pincées = zoom • poing = vider</small>`;
+    `<br><small>pincer = outil • 2 doigts glissés ← annuler, → rétablir • V immobile = palette • autre main : ouverte = tourner, pincée = déplacer • deux mains pincées = zoom • poing = vider</small>`;
 }
 
 function drawItem(it) {

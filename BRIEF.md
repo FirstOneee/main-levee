@@ -13,11 +13,11 @@ Main qui dessine (la main droite, ou la seule main visible) :
 | Geste | Action |
 |---|---|
 | Pincer pouce et index | Utiliser l'outil choisi |
-| V (index et majeur) tenu 0,4 s | Ouvrir ou fermer la palette |
+| V (index et majeur) tenu immobile 0,5 s | Ouvrir ou fermer la palette |
 | Palette ouverte : pincer sur un bouton | Cliquer le bouton (un rond sert de curseur) |
 | Palette ouverte : pincer la barre du haut | Déplacer la palette |
 | Poing bien fermé 1,2 s | Tout effacer (jamais pendant ou juste après un pincement) |
-| Pincer pouce et majeur (n'importe quelle main) | Annuler le dernier élément |
+| Index et majeur tendus, glisser vite vers la gauche / la droite (n'importe quelle main) | Annuler / rétablir |
 
 Deuxième main (navigation) :
 
@@ -38,7 +38,7 @@ En attendant un casque, le téléphone en fait office : la caméra arrière mont
 | Geste | Action |
 |---|---|
 | Main devant la caméra, pincer pouce + index | Dessiner là où est la main (la profondeur vient de la taille de la main) |
-| Pincer pouce + majeur | Annuler |
+| Index + majeur tendus, glisser vers la gauche / la droite | Annuler / rétablir |
 | V tenu | Ouvrir ou fermer la palette |
 | Poing tenu 1,2 s | Tout effacer |
 | 1 doigt sur l'écran | Dessiner devant le téléphone (distance réglable) |
@@ -54,7 +54,7 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 - **Main droite** : pincer pour utiliser l'outil.
 - **Main gauche** : tourner la paume vers soi fait apparaître une petite barre au-dessus du poignet : Couleur, Pinceaux, Outils, Formes, Annuler, Rétablir. Toucher un onglet (index droit) ouvre un seul petit menu au-dessus de la barre ; on glisse le doigt sur les curseurs. Pincer la poignée du menu et tirer le pose où on veut dans l'espace. Maquette : Figma, cadre « VR • Menu compact V3 ». Aperçu sans casque : `vr.html?apercu=color` (ou `brush`, `tools`, `shapes`).
 - **Se déplacer** : main gauche pincée, on attrape le dessin et on le déplace. Les deux mains pincées : écarter pour agrandir, rapprocher pour réduire, tourner pour faire pivoter.
-- **Annuler** : petit pincement pouce + majeur, n'importe quelle main (manettes : bouton A ou X). Annuler et Rétablir sont aussi dans la palette.
+- **Annuler / rétablir** : index + majeur tendus, glisser vite la main vers la gauche (annuler) ou la droite (rétablir), n'importe quelle main ; ignoré quand la main touche le menu. Manettes : A ou X annule, B ou Y rétablit. Annuler et Rétablir sont aussi dans la barre.
 - **Deux modes** : passthrough (on dessine dans sa vraie pièce) ou VR (fond noir avec une grille au sol).
 - **Couleur** : carré saturation / luminosité, barre de teinte, opacité, valeurs R V B et hex, pipette, 18 couleurs prêtes.
 - **Pinceaux** (9) : crayon, pinceau, feutre, surligneur, plume, fusain, aquarelle, néon, craie. Taille continue de 2 à 50 mm, opacité.
