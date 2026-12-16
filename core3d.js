@@ -59,13 +59,14 @@ export const ICON_PATHS = {
 };
 // pinceaux : k = épaisseur relative, seg = côtés du tube, alpha = transparence, glow = lumineux
 //   stab = stabilisateur (0 = colle à la main, 0,6 = très lissé), taper = bouts effilés,
-//   speed = plus fin quand on va vite (comme une vraie plume)
+//   speed = plus fin quand on va vite (comme une vraie plume), ribbon = trait aplati tourné vers soi (épaisseur / largeur),
+//   tn = longueur des bouts effilés (en anneaux), tmin = finesse de la pointe
 export const BRUSH_STYLES = {
-  pencil: { k: 0.35, seg: 5, rough: 1, stab: 0.25 },
-  brush: { k: 1, seg: 8, rough: 0.45, stab: 0.5, taper: true, speed: true },
+  pencil: { k: 0.3, seg: 10, rough: 0.7, stab: 0.4, taper: true, tn: 3, tmin: 0.45 },
+  brush: { k: 1.3, seg: 12, rough: 0.5, stab: 0.5, taper: true, tn: 8, tmin: 0.1, speed: true, ribbon: 0.3 },
   marker: { k: 1, seg: 4, rough: 0.8, flat: true, stab: 0.35 },
   highlighter: { k: 1.8, seg: 6, rough: 0.9, alpha: 0.45, stab: 0.4 },
-  ink: { k: 0.55, seg: 8, rough: 0.25, metal: 0.2, stab: 0.55, taper: true, speed: true },
+  ink: { k: 1.1, seg: 12, rough: 0.3, metal: 0.1, stab: 0.6, taper: true, tn: 10, tmin: 0.08, speed: true, speedK: 1.6, ribbon: 0.22 },
   charcoal: { k: 0.8, seg: 4, rough: 1, flat: true, dark: 0.55, stab: 0.3 },
   watercolor: { k: 1.5, seg: 10, rough: 0.9, alpha: 0.35, stab: 0.5, taper: true },
   neon: { k: 0.8, seg: 8, glow: true, stab: 0.5 },
@@ -91,13 +92,17 @@ export const MIRROR_TOOLS = t => !!BRUSH_STYLES[t] || t === 'fill' || SHAPES.inc
 
 // ---------- trait : tube construit au fil des points ----------
 
-const TAPER = 5;                                  // nombre d'anneaux effilés à chaque bout
-const taperK = i => 0.2 + 0.8 * Math.min(1, i / TAPER);
+const TAPER = 5;                                  // nombre d'anneaux effilés à chaque bout (par défaut)
+const taperOf = S => { const n = S.tn || TAPER, m = S.tmin ?? 0.2; return i => m + (1 - m) * Math.pow(Math.min(1, i / n), 0.7); };
+// d'où on regarde (dans le repère du dessin) : les traits plats se tournent vers soi
+export const viewer = new THREE.Vector3(0, 1.6, 1);
+export function setViewer(pw) { drawing.updateMatrixWorld(); viewer.copy(drawing.worldToLocal(pw.clone())); }
 
 class Stroke {
   constructor(color, radius, style = 'brush') {
     const S = BRUSH_STYLES[style] || BRUSH_STYLES.brush;
     this.S = S;
+    this.taperK = taperOf(S);
     this.r = radius; this.seg = S.seg; this.max = 3000; this.rings = 0;
     this.pts = [];
     this.frames = [];                              // par anneau : centre, repère (n, b), rayon (pour effiler la fin)
@@ -154,11 +159,21 @@ class Stroke {
 
   // anneau de sommets autour de p, repère transporté pour éviter les torsions
   ring(p, t, w) {
+    if (this.S.ribbon) {
+      // trait plat : la largeur (n) est perpendiculaire au regard, la face large est tournée vers soi
+      const v = _a.copy(viewer).sub(p);
+      v.addScaledVector(t, -v.dot(t));
+      if (v.lengthSq() > 1e-8) {
+        const wdir = new THREE.Vector3().crossVectors(t, v).normalize();
+        if (this.rings && wdir.dot(this.n) < 0) wdir.negate();        // pas de retournement brusque
+        this.n.lerp(wdir, this.rings ? 0.5 : 1);
+      }
+    }
     this.n.addScaledVector(t, -this.n.dot(t));
     if (this.n.lengthSq() < 1e-8) this.n.set(t.y, -t.x, 0);
     this.n.normalize();
     const b = new THREE.Vector3().crossVectors(t, this.n);
-    const r = this.r * w * (this.S.taper ? taperK(this.rings) : 1);     // début effilé
+    const r = this.r * w * (this.S.taper ? this.taperK(this.rings) : 1);     // début effilé
     this.frames.push({ p: p.clone(), n: this.n.clone(), b, r });
     this.write(this.rings, r);
     this.rings++;
@@ -166,12 +181,16 @@ class Stroke {
 
   write(i, r) {
     const { p, n, b } = this.frames[i];
+    const f = this.S.ribbon || 1;                        // section en ellipse : r en largeur, r × f en épaisseur
     for (let s = 0; s < this.seg; s++) {
       const ang = s / this.seg * Math.PI * 2, c = Math.cos(ang), sn = Math.sin(ang);
-      const nx = n.x * c + b.x * sn, ny = n.y * c + b.y * sn, nz = n.z * c + b.z * sn;
+      const px = n.x * c + b.x * sn * f, py = n.y * c + b.y * sn * f, pz = n.z * c + b.z * sn * f;
+      let nx = n.x * c * f + b.x * sn, ny = n.y * c * f + b.y * sn, nz = n.z * c * f + b.z * sn;
+      const L = Math.hypot(nx, ny, nz) || 1;
+      nx /= L; ny /= L; nz /= L;
       const k = (i * this.seg + s) * 3;
       this.nor.set([nx, ny, nz], k);
-      this.pos.set([p.x + nx * r, p.y + ny * r, p.z + nz * r], k);
+      this.pos.set([p.x + px * r, p.y + py * r, p.z + pz * r], k);
     }
     this.frames[i].r = r;
     this.rs[i] = r;
@@ -203,13 +222,13 @@ class Stroke {
     if (this.pts.length < 2 || !this.rings) return false;
     if (this.S.taper) {                                    // fin effilée, comme le début
       const n = this.rings;
-      for (let j = 0; j < Math.min(TAPER, n - 1); j++) this.write(n - 1 - j, this.frames[n - 1 - j].r * taperK(j));
+      for (let j = 0; j < Math.min(this.S.tn || TAPER, n - 1); j++) this.write(n - 1 - j, this.frames[n - 1 - j].r * this.taperK(j));
       this.upload();
     }
     const bb = this.mesh.geometry.boundingBox.makeEmpty();     // cadre exact, bouts effilés compris
     for (const f of this.frames) bb.expandByPoint(_a.copy(f.p).addScalar(f.r)).expandByPoint(_a.copy(f.p).addScalar(-f.r));
     const ends = [this.frames[0], this.frames[this.rings - 1]];
-    for (const f of ends) {
+    if (!this.S.ribbon) for (const f of ends) {             // trait plat : pointes effilées, pas de boule au bout
       const cap = new THREE.Mesh(new THREE.SphereGeometry(Math.max(f.r, 1e-5), 12, 8), this.mesh.material);
       cap.position.copy(f.p);
       this.mesh.add(cap);
@@ -807,7 +826,8 @@ export function move(pw, pressure = null) {
     if (pressure !== null) target = 0.3 + pressure;
     else if (S.speed) {
       const dt = Math.max(1, now - action.t) / 1000;
-      target = THREE.MathUtils.clamp(1.3 - (pw.distanceTo(action.pw) / dt) * 0.9, 0.45, 1.3);
+      const kv = S.speedK || 1;                                   // l'encre réagit plus fort : pleins et déliés
+      target = THREE.MathUtils.clamp(1.3 - (pw.distanceTo(action.pw) / dt) * 0.9 * kv, 0.45 / kv, 1.3 + 0.2 * (kv - 1));
     }
     action.w += (target - action.w) * 0.15;
     action.pw.copy(pw); action.t = now;

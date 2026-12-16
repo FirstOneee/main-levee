@@ -22,7 +22,7 @@ import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import {
   state, drawing, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, undo, redo, clearAll, begin, move, end,
-  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, updatePhysics,
+  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, updatePhysics, setViewer,
 } from './core3d.js';
 import {
   settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
@@ -298,6 +298,12 @@ function layout() {
     y += 84;
     PAL.forEach((c, i) => add({ kind: 'color', val: c, x: x0 + (i % 9) * 74, y: y + Math.floor(i / 9) * 74, w: 64, h: 64 }));
     y += 2 * 74 + 10;
+    if (recent.length) {
+      add({ kind: 'label', label: 'RÉCENTES', note: '', x: x0, y, w: IN, h: 36 });
+      y += 44;
+      recent.forEach((c, i) => add({ kind: 'color', val: c, x: x0 + i * 74, y, w: 64, h: 64 }));
+      y += 84;
+    }
   } else if (tab === 'brush') {
     tiles(BRUSH_TOOLS);
     slider('size', 'TAILLE');
@@ -331,7 +337,7 @@ function layout() {
       [['grid', 'Grille'], ['hints', 'Consignes'], ['shadows', 'Ombres']].forEach(([v, l], i) =>
         add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 60 }));
       y += 72;
-      [['haptics', 'Vibrations'], ['rightDraw', 'Dessiner à droite']].forEach(([v, l], i) =>
+      [['haptics', 'Vibrations'], ['rightDraw', 'Dessin + menu à droite']].forEach(([v, l], i) =>
         add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
       y += 80;
       slider('menuScale', 'PALETTE');
@@ -401,6 +407,16 @@ let hover = null, lastPoke = 0, clearArmed = 0, quitArmed = 0, menuOpen = false,
 let pinned = false, drag = null, handMode = false;
 let autoPin = false;          // menu resté sur place tout seul (paume retournée, ou ouvert d'un V) : se ferme après un choix
 let gripHot = false;          // un doigt est sur la poignée
+let sliding = null;           // curseur tenu par un doigt
+// couleurs récentes (gardées dans ce navigateur)
+let recent = (() => { try { return JSON.parse(localStorage.getItem('ml-vr-recent')) || []; } catch { return []; } })();
+function pushRecent(c) {
+  c = c.toLowerCase();
+  if (recent[0] === c) return;
+  recent = [c, ...recent.filter(x => x !== c)].slice(0, 9);
+  try { localStorage.setItem('ml-vr-recent', JSON.stringify(recent)); } catch { /* plein */ }
+  if (tab === 'color') { layout(); drawMenu(); }
+}
 let follow = localStorage.getItem('ml-vr-suivi') !== '0';   // palette posée : elle te suit (au-dessus de toi, sur le côté...) ou reste fixée dans la pièce
 const placed = () => pinned && !autoPin;                    // palette posée exprès par l'utilisateur
 const body = { off: new THREE.Vector3(), yaw: 0, turning: false };
@@ -631,7 +647,7 @@ function menuHit(p) {
   const inside = r => r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
   const at = BUTTONS.find(inside) || null;
   const near = (inside(PANEL) || inside(DOCK) || inside(ROW)) && Math.abs(l.z) < 0.06;
-  return { near, px, py, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
+  return { near, px, py, z: l.z, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
 }
 
 // pincer n'importe où sur la palette (hors boutons qu'on touche du doigt) l'attrape ; marge de ~1 cm autour, 8 cm devant / derrière
@@ -821,7 +837,7 @@ function updateMenu(left, right) {
     } else if (!menuOpen) toggleMenu(true);
   }
   menu.visible = pinned || (!!left && menuOpen);
-  if (!menu.visible) { for (const m of inputs) m.menuWas = m.pressed; return; }
+  if (!menu.visible) { for (const m of inputs) m.menuWas = m.pressed; sliding = null; return; }
 
   // la pipette a pu changer la couleur
   if (state.color !== shownColor) { shownColor = state.color; Object.assign(hsv, hexToHsv(state.color)); drawMenu(); }
@@ -887,9 +903,21 @@ function updateMenu(left, right) {
   if (armed && now - armed.t > 2500) { armed = null; drawMenu(); }
   if (PANEL && now - openT < 240) drawMenu();      // animation d'ouverture
 
+  // curseur attrapé : il suit le doigt même s'il s'éloigne un peu du menu (jusqu'à 5 cm, ou 3 cm hors du curseur)
+  if (sliding && !drag) {
+    const h = sliding.inp.active ? menuHit(sliding.inp.tip) : null, b = sliding.b, M = 110;
+    if (h && Math.abs(h.z) < 0.05 && h.px > b.x - M && h.px < b.x + b.w + M && h.py > b.y - M && h.py < b.y + b.h + M) {
+      slide(b, h.px, h.py);
+      hover = b;
+      drawMenu();
+      return;
+    }
+    sliding = null; hover = null; drawMenu();
+  }
   let btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'header' ? hit.at : null));
   if (btn && btn.kind === 'grip') btn = null;
   if (btn && SLIDERS.has(btn.kind)) {               // curseur : suit le doigt tant qu'il touche
+    sliding = { b: btn, inp: who };
     slide(btn, hit.px, hit.py);
     hover = btn;
     drawMenu();
@@ -1059,8 +1087,8 @@ function drawHelp() {
   const D = settings.rightDraw ? 'droite' : 'gauche', O = settings.rightDraw ? 'gauche' : 'droite';
   const rows = [
     ['Dessiner', `pincer avec la main ${D}`],
-    ['Ouvrir le menu', `paume ${O} tournée vers toi`],
-    ['Appuyer sur un bouton', 'le toucher du bout du doigt'],
+    ['Ouvrir le menu', `paume ${D} tournée vers toi`],
+    ['Appuyer sur un bouton', `le toucher avec l'index ${O}`],
     ['Déplacer le menu', 'le pincer n\'importe où et lâcher'],
     ['Menu remis sur la main', 'V tenu (index + majeur)'],
     ['Menu devant toi', 'V tenu quand il est fermé'],
@@ -1134,8 +1162,8 @@ function updateTools(right) {
   const p = right.pos.clone();
 
   if (right.pressed && !wasPressed) {
-    blocked = hit.near || pinchOnMenu(right) || !!drag || !!nav;    // un pincement sur la palette (on l'attrape) ou pendant une retouche ne dessine pas
-    if (!blocked) begin(p);
+    blocked = hit.near || pinchOnMenu(right) || !!drag || !!nav || (handMode && facing && !pinned);   // paume tournée = on regarde le menu, pas de trait    // un pincement sur la palette (on l'attrape) ou pendant une retouche ne dessine pas
+    if (!blocked) { if (BRUSH_TOOLS.some(t => t[0] === state.tool)) pushRecent(state.color); begin(p); }
   } else if (right.pressed && !blocked) {
     if (!nav) move(p, right.pressure);       // pendant la retouche, l'autre main pilote l'objet
   }
@@ -1208,7 +1236,8 @@ renderer.setAnimationLoop(() => {
       if (!action && !nav) { if (dir < 0) undo(); else redo(); }
     }
     for (const inp of inputs) updatePeace(inp);
-    updateMenu(left, right);
+    updateMenu(right, left);                           // menu au poignet de la main qui dessine, l'autre main appuie (elle ne dessine pas)
+    setViewer(head);
     updateNav(left, right);
     updateTools(right);
     updateGuides();

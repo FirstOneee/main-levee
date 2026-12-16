@@ -188,9 +188,9 @@
     refreshMenu();
   }
 
-  // la palette et la pastille d'outil vont du côté de la main qui dessine
+  // la palette et la pastille d'outil restent à gauche de l'écran, quelle que soit la main qui dessine
   function applySide() {
-    document.body.classList.toggle('menu-droite', drawSide === 'right');
+    document.body.classList.remove('menu-droite');
     panel.style.left = panel.style.top = panel.style.right = '';
   }
 

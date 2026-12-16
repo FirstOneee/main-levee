@@ -43,6 +43,9 @@ npm install
 - **Tout effacer** : uniquement dans la palette (Outils › Vider, à confirmer).
 - **Distance d'écriture (ordinateur)** : palette, onglet Outils, glissière « Distance » (de 0,5 à 6 m), ou touches **+** / **-**. Casque : Réglages, « Portée » (jusqu'à 1,5 m devant la main).
 - **Casque** : V tenu immobile = le menu s'ouvre devant soi ; un petit menu ouvert reste affiché jusqu'à ce qu'on choisisse quelque chose.
+- **Casque, les mains** : la main qui dessine porte aussi le menu (paume vers soi) ; l'autre main appuie sur les boutons et ne dessine jamais. « Dessin + menu à droite » dans les Réglages inverse les deux.
+- **Casque, pinceaux** : Pinceau et Plume font un trait plat tourné vers soi, avec pleins et déliés selon la vitesse ; Crayon fin et lisse.
+- **Casque, couleurs** : carré + teinte qu'on peut tenir du doigt sans rester collé au menu, pipette, et rangée des couleurs récentes.
 - **Casque, portée au vol** : pendant qu'on dessine, l'autre main pince et avance (le trait part plus loin) ou recule (plus près), jusqu'à 1,5 m. Lâcher garde la portée.
 - **Casque, poser le menu** : pincer le menu n'importe où (avec n'importe quelle main ; toucher du doigt = appuyer sur un bouton) et lâcher où on veut, au-dessus de soi ou sur le côté. « Me suit » : il garde sa place par rapport à soi quand on marche ou tourne. « Fixé ici » : il reste dans la pièce. « Au poignet » le remet sur la main. Un V tenu le remet sur la main.
 - **Casque, aide** : un rappel discret en bas à gauche ; lever le petit doigt (seul) affiche la liste de toutes les commandes.
