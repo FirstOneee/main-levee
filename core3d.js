@@ -115,6 +115,7 @@ class Stroke {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
     g.setDrawRange(0, 0);
+    g.boundingBox = new THREE.Box3();               // cadre exact, tenu à jour anneau par anneau (le tampon est plein de zéros)
     const alpha = (S.alpha ?? 1) * state.opacity;
     const c = new THREE.Color(color);
     if (S.dark) c.multiplyScalar(S.dark);
@@ -174,6 +175,8 @@ class Stroke {
     }
     this.frames[i].r = r;
     this.rs[i] = r;
+    const bb = this.mesh.geometry.boundingBox;
+    bb.expandByPoint(_a.copy(p).addScalar(r)).expandByPoint(_a.copy(p).addScalar(-r));
   }
 
   // reconstruit un trait sauvegardé : mêmes points, mêmes rayons (effilés compris)
@@ -203,6 +206,8 @@ class Stroke {
       for (let j = 0; j < Math.min(TAPER, n - 1); j++) this.write(n - 1 - j, this.frames[n - 1 - j].r * taperK(j));
       this.upload();
     }
+    const bb = this.mesh.geometry.boundingBox.makeEmpty();     // cadre exact, bouts effilés compris
+    for (const f of this.frames) bb.expandByPoint(_a.copy(f.p).addScalar(f.r)).expandByPoint(_a.copy(f.p).addScalar(-f.r));
     const ends = [this.frames[0], this.frames[this.rings - 1]];
     for (const f of ends) {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(Math.max(f.r, 1e-5), 12, 8), this.mesh.material);
@@ -435,7 +440,7 @@ const mirrorGuide = new THREE.Group();
   );
   mirrorGuide.traverse(o => { o.renderOrder = 5; o.frustumCulled = false; });
   guides.add(mirrorGuide);
-  guides.visible = false;
+  mirrorGuide.visible = false;
 }
 
 // at : point du plan (monde), normal : direction perpendiculaire au plan (monde, horizontale de préférence)
@@ -452,7 +457,7 @@ export function setMirror(on, at, normal) {
 // à appeler à chaque image : place le plan visible là où est le plan de symétrie
 const _gq = new THREE.Quaternion();
 export function updateGuides() {
-  guides.visible = mirror.on;
+  mirrorGuide.visible = mirror.on;
   if (!mirror.on) return;
   drawing.updateMatrixWorld();
   mirrorGuide.position.copy(mirror.c).applyMatrix4(drawing.matrixWorld);
@@ -571,6 +576,38 @@ export function hitTest(pw, pl = toLocal(pw)) {
     if (hits(o, pw, pl)) return o;
   }
   return null;
+}
+
+// ---------- survol : le dessin visé s'entoure d'un cadre, avant même de pincer ----------
+// Outils qui visent un dessin existant : Déplacer, Dupliquer, Gomme, Pipette, Recolorer. Chacun a sa couleur.
+
+export const HOVER_TOOLS = ['grab', 'duplicate', 'eraser', 'picker', 'recolor'];
+const HOVER_COLOR = { grab: 0x5b8cff, duplicate: 0x4ade80, eraser: 0xff4d4f, picker: 0xffffff };
+const HOVER_HINT = {
+  grab: 'Pince pour l\'attraper', duplicate: 'Pince pour le dupliquer', eraser: 'Pince pour l\'effacer',
+  picker: 'Pince pour prendre sa couleur', recolor: 'Pince pour lui donner ta couleur',
+};
+export let hovered = null;
+const hoverBox = new THREE.Box3Helper(new THREE.Box3(), 0xffffff);
+hoverBox.material.transparent = true;
+hoverBox.material.depthTest = false;                 // visible même à travers le dessin
+hoverBox.renderOrder = 6;
+hoverBox.visible = false;
+guides.add(hoverBox);
+
+// pw : point visé (monde), ou null ; pick : objet déjà trouvé par un rayon (téléphone), sinon on teste au point pw
+export function updateHover(pw, pick = null) {
+  const t = state.tool;
+  let o = null, holding = false;
+  if (action && action.grab) { o = action.grab; holding = true; }                 // objet tenu : il reste encadré
+  else if (HOVER_TOOLS.includes(t) && (!action || t === 'eraser') && (pick || pw)) o = pick || hitTest(pw);
+  hovered = holding ? null : o;
+  hoverBox.visible = !!o;
+  if (!o) return;
+  hoverBox.box.setFromObject(o).expandByScalar(0.012);
+  hoverBox.material.color.set(t === 'recolor' ? state.color : HOVER_COLOR[t] ?? 0xffffff);
+  // tenu : trait plein ; survolé : léger battement pour attirer l'œil
+  hoverBox.material.opacity = holding ? 1 : 0.55 + 0.35 * Math.sin(performance.now() / 160);
 }
 
 // objet attrapé en ce moment (outil Déplacer ou Dupliquer), pour le tourner / l'agrandir à deux mains
@@ -782,6 +819,7 @@ export function toolHint() {
     if (t === 'grab' || t === 'duplicate') return action.grab ? 'Emmène-le où tu veux, relâche pour le poser' : '';
     return '';
   }
+  if (hovered && HOVER_HINT[t]) return HOVER_HINT[t];
   if (performance.now() - toolChangedAt < 4000 || t === 'fill' || PICK_TOOLS.includes(t) || SHAPES.includes(t)) return HINTS[t];
   return '';
 }

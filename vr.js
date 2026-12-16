@@ -20,7 +20,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   state, drawing, zs, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
-  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
+  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover,
 } from './core3d.js';
 import {
   settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
@@ -818,6 +818,7 @@ function updateTools(right) {
     if (wasPressed) end();
     wasPressed = false;
     cursor.visible = eraserCursor.visible = ghost.visible = false;
+    updateHover(null);
     return;
   }
   const hit = menuHit(right.tip);
@@ -831,6 +832,7 @@ function updateTools(right) {
   }
   else if (!right.pressed && wasPressed && !blocked) end();
   wasPressed = right.pressed;
+  updateHover(hit.near || (nav && nav.mode === 'two') ? null : p);   // cadre autour du dessin visé
 
   const erasing = state.tool === 'eraser';
   const show = !hit.near && !(nav && nav.mode === 'two');

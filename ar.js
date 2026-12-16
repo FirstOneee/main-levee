@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import {
   COLORS, state, drawing, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, UNIT_SPHERE, Y, measure, actionT,
   undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest, PICK_TOOLS, MODELS, placeModel,
-  mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
+  mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, HOVER_TOOLS,
 } from './core3d.js';
 import {
   settings, setSetting, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, importFile, resumeAuto,
@@ -218,7 +218,8 @@ function updateHand() {
 
 const ray = new THREE.Raycaster();
 // renvoie { obj, dist } : le dessin touché par le rayon (ou frôlé à 1,5 cm près pour les traits fins)
-function pickAlong(origin, dir) {
+// fine = false : rayon seul, sans la recherche pas à pas (assez rapide pour le survol, à chaque image)
+function pickAlong(origin, dir, fine = true) {
   ray.set(origin, dir);
   ray.far = 5;
   const hits = ray.intersectObjects(drawing.children, true).filter(h => h.object.visible && !h.object.isSprite);
@@ -227,6 +228,7 @@ function pickAlong(origin, dir) {
     while (o.parent && o.parent !== drawing) o = o.parent;
     return { obj: o, dist: hits[0].distance };
   }
+  if (!fine) return null;
   for (let d = 0.1; d <= 2.5; d += 0.015) {
     const o = hitTest(origin.clone().addScaledVector(dir, d));
     if (o) return { obj: o, dist: d };
@@ -452,6 +454,7 @@ renderer.setAnimationLoop(() => {
   }
   updateGuides();
   showGhost(at && !erasing ? at : null);
+  updateHover(at);                                    // cadre autour du dessin visé par la main ou le doigt
 
   const text = hintText(!!hw);
   const h = $('hint');
@@ -534,6 +537,13 @@ function xrFrame() {
   cursor.scale.setScalar(Math.max(radius(), 0.003) * (p ? 1.2 : 1));
   updateGuides();
   showGhost(erasing ? null : at);
+  // mode pièce : on vise avec le centre de l'écran (là où le trait commencera)
+  if (!xrDraw && HOVER_TOOLS.includes(state.tool)) {
+    const cam = renderer.xr.getCamera();
+    cam.getWorldPosition(_o); cam.getWorldDirection(_d);
+    const hit = pickAlong(_o.clone(), _d.clone(), false);
+    updateHover(null, hit && hit.obj);
+  } else updateHover(p);
   const text = xrHint(), h = $('hint');
   h.style.display = text ? 'block' : 'none';
   if (text && h.textContent !== text) h.textContent = text;
