@@ -43,6 +43,12 @@ export const ICON_PATHS = {
   duplicate: ['M8 8h12v12H8z', 'M4 16V4h12'],
   cone: ['M12 3 5 18', 'M12 3l7 15', 'M5 18a7 2.5 0 0 0 14 0'],
   plane: ['M3 16l6-7h12l-6 7z'],
+  focus: ['M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6'],
+  tree: ['M12 3 6 11h3l-4 6h14l-4-6h3z', 'M12 17v4'],
+  rotate: ['M20 12a8 8 0 1 1-2.3-5.6', 'M20 4v5h-5'],
+  down: ['M12 4v14', 'M6 12l6 6 6-6', 'M4 21h16'],
+  plus: ['M12 5v14M5 12h14'],
+  minus: ['M5 12h14'],
   export: ['M12 3v12', 'M7 8l5-5 5 5', 'M5 21h14'],
   figure: ['M12 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4', 'M12 8v7M7 10.5h10M12 15l-3 6M12 15l3 6'],
   chair: ['M7 3h10v8H7z', 'M5 11h14v3H5z', 'M6 14v7M18 14v7'],
@@ -74,7 +80,7 @@ export const BRUSH_STYLES = {
 export const BRUSH_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['marker', 'Feutre'], ['highlighter', 'Surligneur'],
   ['ink', 'Plume'], ['charcoal', 'Fusain'], ['watercolor', 'Aquarelle'], ['neon', 'Néon'], ['chalk', 'Craie']];
 export const EDIT_TOOLS = [['fill', 'Peindre'], ['eraser', 'Gomme'], ['grab', 'Déplacer'], ['picker', 'Pipette'],
-  ['duplicate', 'Dupliquer'], ['recolor', 'Recolorer']];
+  ['duplicate', 'Dupliquer'], ['recolor', 'Recolorer'], ['focus', 'Focus']];
 export const DRAW_TOOLS = [...BRUSH_TOOLS, ...EDIT_TOOLS];
 export const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre'], ['cone', 'Cône'], ['plane', 'Plan']];
 export const TOOL_LIST = [...DRAW_TOOLS, ...SHAPE_TOOLS];
@@ -83,7 +89,7 @@ export const SHAPES = SHAPE_TOOLS.map(t => t[0]);
 // [clé, nom, fichier, hauteur en mètres]
 export const MODELS = [['figure', 'Mannequin', 'RiggedFigure.glb', 1.75], ['chair', 'Chaise', 'ChairDamaskPurplegold.glb', 0.95],
   ['sofa', 'Canapé', 'GlamVelvetSofa.glb', 0.85], ['fox', 'Renard', 'Fox.glb', 0.6]];
-export const MODEL_ALPHA = 0.6;                 // assez opaque pour voir les textures, assez transparent pour dessiner par-dessus
+export const MODEL_ALPHA = 1;                   // modèles opaques : ils gardent leurs vraies couleurs
 // outils qui visent un dessin existant (le téléphone le choisit au rayon du doigt)
 export const PICK_TOOLS = ['grab', 'picker', 'duplicate', 'recolor'];
 // outils qu'on peut tracer en symétrie
@@ -263,6 +269,7 @@ function loadModel(def) {
       s.traverse(n => {
         n.frustumCulled = false;
         if (!n.material) return;
+        if (MODEL_ALPHA >= 1) return;                                  // opaque : matériaux d'origine, couleurs intactes
         const see = m => { const k = m.clone(); k.transparent = true; k.opacity = MODEL_ALPHA; k.depthWrite = false; return k; };
         n.material = Array.isArray(n.material) ? n.material.map(see) : see(n.material);
       });
@@ -290,6 +297,140 @@ export async function placeModel(key, at, floorY, yaw) {
   addObj(obj);
   flash(`${def[1]} posé : dessine par-dessus`);
   return obj;
+}
+
+// ---------- objets tout faits (arbre, chaise, maison…) : la même bibliothèque que l'ordinateur (objets.js) ----------
+// objets.js est chargé avant (script classique) : OBJETS / OBJ_CATS y sont des globales. Chaque pièce garde sa couleur.
+// Repère des objets : centimètres, y vers le haut, 0 = la base au sol.
+
+export const objLib = () => (typeof OBJETS !== 'undefined' ? OBJETS : []);
+export const objCats = () => (typeof OBJ_CATS !== 'undefined' ? OBJ_CATS : []);
+const objDef = key => objLib().find(o => o.key === key);
+export const objName = o => (o && o.userData.kind === 'object' && (objDef(o.userData.key) || {}).name)
+  || (o && o.userData.kind === 'model' && (MODELS.find(m => m[0] === o.userData.model) || [])[1]) || '';
+
+const objGeo = {};
+function partGeo(pt) {
+  const key = pt.k + ':' + [pt.r, pt.h, pt.t, pt.det, ...(pt.d || [])].join(',');
+  if (!objGeo[key]) {
+    objGeo[key] = pt.k === 'box' ? new THREE.BoxGeometry(...pt.d)
+      : pt.k === 'sph' ? new THREE.SphereGeometry(pt.r, 24, 16)
+      : pt.k === 'cyl' ? new THREE.CylinderGeometry(pt.r, pt.r, pt.h, pt.det || 24)
+      : pt.k === 'cone' ? new THREE.ConeGeometry(pt.r, pt.h, pt.det || 24)
+      : new THREE.TorusGeometry(pt.r, pt.t, 12, 32);
+  }
+  return objGeo[key];
+}
+const objMat = {};
+function partMat(color, shine = 0) {
+  const key = color + ':' + shine;
+  if (!objMat[key]) objMat[key] = new THREE.MeshStandardMaterial({ color, roughness: 0.9 - 0.7 * shine, metalness: 0.05 });
+  return objMat[key];
+}
+
+// l'objet `key` (groupe three.js, en mètres), ou null si inconnu
+export function buildObject(key) {
+  const def = objDef(key);
+  if (!def) return null;
+  const g = new THREE.Group();
+  for (const pt of def.parts) {
+    const m = new THREE.Mesh(partGeo(pt), partMat(pt.color, pt.shine || 0));
+    m.position.set(...pt.p);
+    if (pt.rot) m.rotation.set(...pt.rot.map(THREE.MathUtils.degToRad), 'YXZ');
+    if (pt.k === 'torus') m.rotateX(Math.PI / 2);                 // à plat
+    if (pt.s) m.scale.set(...pt.s);
+    m.castShadow = true;
+    g.add(m);
+  }
+  g.scale.setScalar(0.01);                                         // cm -> m
+  const wrap = new THREE.Group();
+  wrap.add(g);
+  wrap.userData = { kind: 'object', key };
+  return wrap;
+}
+
+// hauteur de la surface sous le point (monde) : le dessus d'un dessin (table, lit…) s'il y en a un sous la main, sinon le sol
+const _sb = new THREE.Box3();
+let roomSurfaceFn = null;                            // casque : vraies surfaces de la pièce (tables, lit…), branchées par vr.js
+export const setRoomSurface = fn => { roomSurfaceFn = fn; };
+export function surfaceY(pw, exclude = null, below = pw.y + 0.05) {
+  let y = physics.floorY;
+  const r = roomSurfaceFn && roomSurfaceFn(pw, below);
+  if (r !== null && r !== undefined && r > y) y = r;
+  for (const o of drawing.children) {
+    if (o === exclude || o.userData.kind === 'stroke') continue;
+    _sb.setFromObject(o);
+    if (pw.x < _sb.min.x || pw.x > _sb.max.x || pw.z < _sb.min.z || pw.z > _sb.max.z) continue;
+    if (_sb.max.y <= below && _sb.max.y > y) y = _sb.max.y;
+  }
+  return y;
+}
+
+// pose l'objet `key` : base au point `at` (monde), tourné vers yaw, taille × k ; s'annule comme le reste
+export function placeObject(key, at, yaw = 0, k = 1) {
+  const obj = buildObject(key);
+  if (!obj) return null;
+  obj.position.copy(toLocal(at));
+  obj.scale.setScalar(k / zs());
+  const inv = drawing.getWorldQuaternion(new THREE.Quaternion()).invert();
+  obj.quaternion.copy(inv).multiply(new THREE.Quaternion().setFromAxisAngle(Y, yaw));
+  addObj(obj);
+  sfx('pop');
+  return obj;
+}
+
+// ---------- retouches d'un élément (mode Focus), toutes annulables ----------
+
+// change la pose de o avec fn(o) ; garde une trace pour Annuler
+export function editPose(o, fn) {
+  const from = pose(o);
+  fn(o);
+  const to = pose(o);
+  if (!samePose(from, to)) record({ type: 'xform', objs: [o], from, to });
+}
+// pivot d'un élément dans le repère du dessin : centre de sa boîte, à sa base (il reste posé)
+function pivotOf(o) {
+  const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3());
+  c.y = b.min.y;
+  return toLocal(c);
+}
+export function scaleObj(o, k) {
+  editPose(o, x => {
+    const p = pivotOf(x);
+    x.scale.multiplyScalar(k);
+    x.position.sub(p).multiplyScalar(k).add(p);
+  });
+}
+export function turnObj(o, a) {
+  editPose(o, x => {
+    const p = pivotOf(x), q = new THREE.Quaternion().setFromAxisAngle(Y, a);
+    x.quaternion.premultiply(q);
+    x.position.sub(p).applyQuaternion(q).add(p);
+  });
+}
+// pose l'élément sur ce qu'il y a dessous (meuble ou sol)
+export function dropObj(o) {
+  editPose(o, x => {
+    const b = new THREE.Box3().setFromObject(x), c = b.getCenter(new THREE.Vector3());
+    const y = surfaceY(c, x, b.min.y + 0.01);
+    x.position.y -= (b.min.y - y) / zs();
+  });
+}
+export function removeObj(o) {
+  if (o.parent !== drawing) return;
+  drawing.remove(o);
+  record({ type: 'remove', objs: [o] });
+  sfx('erase');
+}
+export function recolorObj(o, hex, part = null) { return recolor(part || o, hex, o); }
+// copie posée à côté (dx mètres vers la droite de la tête)
+export function duplicateObj(o, offset) {
+  const c = o.userData.kind === 'model' ? cloneSkinned(o) : o.clone();
+  c.userData = { ...o.userData };
+  c.position.add(offset.clone().divideScalar(zs()));
+  addObj(c);
+  sfx('pop');
+  return c;
 }
 
 // ---------- formes, règle, étiquettes ----------
@@ -701,7 +842,7 @@ export function updatePhysics(dt) {
 }
 
 // recolorer : chaque matériau est copié (une copie, un miroir ou un doublon partagent leurs matériaux)
-function recolor(obj, hex) {
+function recolor(obj, hex, owner = obj) {
   const list = [];
   obj.traverse(n => {
     if (!n.material || Array.isArray(n.material) || !n.material.color) return;
@@ -710,12 +851,26 @@ function recolor(obj, hex) {
     list.push([n, n.material, m]);
     n.material = m;
   });
-  if (list.length) record({ type: 'mat', objs: [obj], list });
+  if (list.length) record({ type: 'mat', objs: [owner], list });
   return list.length > 0;
 }
+// la pièce d'un objet tout fait sous le point pw (monde) : celle qui le contient (la plus petite), sinon la plus proche
+const _pb = new THREE.Box3();
+export function partUnder(obj, pw) {
+  obj.updateWorldMatrix(true, true);                 // positions à jour (les pièces sont dans un groupe à l'échelle)
+  let best = null, bd = Infinity, bv = Infinity;
+  obj.traverse(n => {
+    if (!n.isMesh) return;
+    _pb.setFromObject(n);
+    const d = _pb.distanceToPoint(pw), sz = _pb.getSize(_v3), v = sz.x * sz.y * sz.z;
+    if (d < bd - 1e-4 || (Math.abs(d - bd) <= 1e-4 && v < bv)) { best = n; bd = d; bv = v; }
+  });
+  return bd < 0.05 ? best : null;
+}
+const _v3 = new THREE.Vector3();
 
-function erase(pw) {
-  const o = hitTest(pw, toLocal(pw));
+function erase(pw, pick = null) {
+  const o = pick || hitTest(pw, toLocal(pw));
   if (!o) return;
   drawing.remove(o);
   record({ type: 'remove', objs: [o] });
@@ -751,7 +906,8 @@ export function begin(pw, pick = null) {
   } else if (tool === 'recolor') {
     action = { tool };
     const obj = pick || hitTest(pw, p);
-    if (obj && recolor(obj, state.color)) { flash('Recoloré'); sfx('pop'); }
+    const part = obj && obj.userData.kind === 'object' ? partUnder(obj, pw) : null;   // objet tout fait : seulement la pièce visée
+    if (obj && recolor(part || obj, state.color, obj)) { flash(part ? 'Pièce recolorée' : 'Recoloré'); sfx('pop'); }
     else flash('Vise un dessin pour lui donner la couleur');
   } else if (BRUSH_STYLES[tool] || tool === 'fill') {
     const r = tool === 'fill' ? 0.0015 : Math.max(0.0012, radius() * BRUSH_STYLES[tool].k);
@@ -762,7 +918,7 @@ export function begin(pw, pick = null) {
     action = { tool, stroke: s, color: state.color, sp: p.clone(), raw: p.clone(), pw: pw.clone(), t: performance.now(), w: 1 };
   } else if (tool === 'eraser') {
     action = { tool };
-    erase(pw);
+    erase(pw, pick);                                  // pick : visé de loin au rayon
   } else if (tool === 'ruler') {
     const rl = makeRuler(p, radius() * 0.6 / k, state.color);
     rl.label.scale.multiplyScalar(1 / k);
@@ -911,6 +1067,8 @@ export const HINTS = {
   recolor: 'Pince un dessin pour lui donner la couleur',
   cone: 'Pince au centre de la base',
   plane: 'Pince à un coin du plan',
+  focus: 'Vise un élément avec le rayon, pince pour le cibler',
+  place: 'Pince pour poser l\'objet',
 };
 
 // consigne liée à l'outil : quoi faire maintenant (vide si rien à dire)
@@ -947,6 +1105,12 @@ function serObj(o) {
   const u = o.userData, out = { k: u.kind, pose: poseOut(o) };
   if (u.kind === 'mirror') { const c = o.children[0] && serObj(o.children[0]); return c ? { ...out, child: c } : null; }
   if (u.kind === 'model') return { ...out, model: u.model };
+  if (u.kind === 'object') {
+    // couleurs pièce par pièce (une pièce a pu être recolorée)
+    const cols = [];
+    o.traverse(n => { if (n.isMesh && n.material && n.material.color) cols.push('#' + n.material.color.getHexString()); });
+    return { ...out, key: u.key, cols };
+  }
   const m = firstMat(o);
   if (m) { out.color = '#' + m.color.getHexString(); out.opacity = rnd(m.opacity); }
   if (u.kind === 'stroke') return { ...out, style: u.style || 'brush', r: rnd(u.r), pts: flat(u.pts), rs: (u.rs || []).map(rnd) };
@@ -988,6 +1152,17 @@ async function deserObj(d) {
     if (!def) return null;
     try { o = cloneSkinned(await loadModel(def)); } catch { return null; }
     o.userData = { kind: 'model', model: d.model };
+  } else if (d.k === 'object') {
+    o = buildObject(d.key);
+    if (!o) return null;
+    if (Array.isArray(d.cols)) {
+      let i = 0;
+      o.traverse(n => {
+        if (!n.isMesh) return;
+        const c = d.cols[i++];
+        if (c && '#' + n.material.color.getHexString() !== c) { n.material = n.material.clone(); n.material.color.set(c); }
+      });
+    }
   } else if (d.k === 'stroke') {
     o = Stroke.build(d.color, d.r, d.style, unflat(d.pts), d.rs || []);
   } else if (d.k === 'fill') {
@@ -1002,7 +1177,7 @@ async function deserObj(d) {
     o = createShape(d.k, d.color, d.wire, d.opacity ?? 1);
   }
   if (!o) return null;
-  if (d.k !== 'mirror' && d.k !== 'model') paint(o, d.color, d.opacity);
+  if (d.k !== 'mirror' && d.k !== 'model' && d.k !== 'object') paint(o, d.color, d.opacity);
   poseIn(o, d.pose);
   return o;
 }

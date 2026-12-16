@@ -22,7 +22,8 @@ import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import {
   state, drawing, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, undo, redo, clearAll, begin, move, end,
-  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, updatePhysics,
+  setTool, flashMsg, flash, toolHint, hitTest, SHAPES, buildObject, placeObject, surfaceY, scaleObj, turnObj, dropObj,
+  removeObj, recolorObj, duplicateObj, objLib, objCats, objName, partUnder, setRoomSurface, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS, updateHover, updatePhysics,
 } from './core3d.js';
 import {
   settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
@@ -96,7 +97,7 @@ onSettings(st => {
 const handFactory = new XRHandModelFactory();
 const ctrlFactory = new XRControllerModelFactory();
 const inputs = [];
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _dir = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _dir = new THREE.Vector3(), _mt = new THREE.Vector3();
 
 for (let i = 0; i < 2; i++) {
   const ctrl = renderer.xr.getController(i);
@@ -112,6 +113,8 @@ for (let i = 0; i < 2; i++) {
     two: false, swipe: null, swipeDir: 0, gamepad: null, btnWas: false, btn2Was: false,
     pos: new THREE.Vector3(),    // point d'action lissé (pincement ou bout de manette, + la portée)
     base: new THREE.Vector3(),   // le même, sans la portée (sur la main)
+    dir: new THREE.Vector3(0, 0, -1),   // axe de la main ou de la manette (rayon du Focus, portée)
+    mid: false, midTap: false, stick: 0, stickWas: 0, sqWas: false,   // raccourcis
     tip: new THREE.Vector3(),    // bout de l'index (pour toucher la palette)
     wrist: new THREE.Vector3(),
     smooth: null,
@@ -161,6 +164,12 @@ function updateInput(inp) {
       return !!(t && m) && t.getWorldPosition(_p).distanceTo(inp.wrist) > m.getWorldPosition(_i).distanceTo(inp.wrist) * 1.1;
     };
     inp.two = d > 0.045 && ext('index') && ext('middle') && !ext('ring') && !ext('pinky');
+    // raccourci : pouce + majeur (l'index reste écarté)
+    const mt = j['middle-finger-tip'];
+    const dm = mt ? mt.getWorldPosition(_mt).distanceTo(_b) : 1;
+    const midNow = inp.mid ? dm < 0.035 : dm < 0.02 && d > 0.045 && !inp.pressed && !inp.fist;
+    if (midNow && !inp.mid) inp.midTap = true;
+    inp.mid = midNow;
     target = _a.add(_b).multiplyScalar(0.5);
     // portée : on avance dans l'axe de la main (poignet vers la base du majeur)
     const mid = j['middle-finger-phalanx-proximal'];
@@ -183,10 +192,19 @@ function updateInput(inp) {
     const btn2 = !!(inp.gamepad && inp.gamepad.buttons[5] && inp.gamepad.buttons[5].pressed);  // B ou Y
     if (btn2 && !inp.btn2Was) inp.swipeDir = 1;
     inp.btn2Was = btn2;
+    // raccourcis manettes : stick gauche / droite = changer de mode ; bouton de prise = Focus
+    const ax = inp.gamepad && inp.gamepad.axes ? (inp.gamepad.axes[2] ?? inp.gamepad.axes[0] ?? 0) : 0;
+    const st = ax > 0.7 ? 1 : ax < -0.7 ? -1 : Math.abs(ax) < 0.3 ? 0 : inp.stickWas;
+    if (st && st !== inp.stickWas) inp.stick = st;
+    inp.stickWas = st;
+    const sq = !!(inp.gamepad && inp.gamepad.buttons[1] && inp.gamepad.buttons[1].pressed);
+    if (sq && !inp.sqWas) inp.midTap = true;
+    inp.sqWas = sq;
   }
   if (!inp.smooth) inp.smooth = target.clone();
   else inp.smooth.lerp(target, 0.5);
   inp.base.copy(inp.smooth);
+  inp.dir.copy(_dir);
   inp.pos.copy(inp.smooth).addScaledVector(_dir, settings.reach || 0);
 }
 
@@ -225,8 +243,8 @@ const PAL = ['#ffffff', '#a8a29e', '#1f1f1f', '#ef4444', '#f472b6', '#fb923c', '
   '#2dd4bf', '#38bdf8', '#1d3cff', '#a78bfa', '#7c3aed', '#d946ef', '#fca5a5', '#fdba74', '#78350f'];
 const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes'], ['settings', 'Réglages']];
 const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube', settings: 'gear' };
-const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages' };
-const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale', 'reach']);
+const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages', focus: 'Focus' };
+const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale', 'reach', 'objScale']);
 const R_MIN = 0.001, R_MAX = 0.025;
 const REACH_MAX = 1.5;                                  // portée : on peut écrire jusqu'à 1,5 m devant la main
 
@@ -234,6 +252,8 @@ const REACH_MAX = 1.5;                                  // portée : on peut éc
 const CW = 720, CH = 1100, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
 const DOCK_H = 136, ROW_H = 48, DOCK_Y = CH - DOCK_H - ROW_H - 18, ROW_Y = DOCK_Y + DOCK_H + 12, GAP = 20;
 let tab = null, BUTTONS = [], PANEL = null, DOCK = null, ROW = null, spage = 'general';
+// Formes : page Formes ou Objets, catégorie d'objets ; mode Focus : élément ciblé et sa pièce visée
+let prevMode = 'draw', placeKey = 'arbre', fpage = 'shapes', ocat = 'nature', focus = null, focusPart = null;
 
 // couleur courante en teinte / saturation / luminosité (pour le carré et la barre de teinte)
 function hexToHsv(hex) {
@@ -328,8 +348,8 @@ function layout() {
       [['grid', 'Grille'], ['hints', 'Consignes'], ['shadows', 'Ombres']].forEach(([v, l], i) =>
         add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 60 }));
       y += 72;
-      [['haptics', 'Vibrations'], ['rightDraw', 'Dessiner à droite']].forEach(([v, l], i) =>
-        add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
+      [['haptics', 'Vibrations'], ['rightDraw', 'Dessiner à droite'], ['footGrid', 'Grille aux pieds']].forEach(([v, l], i) =>
+        add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 60 }));
       y += 80;
       slider('menuScale', 'PALETTE');
       slider('reach', 'PORTÉE');
@@ -366,14 +386,42 @@ function layout() {
       add({ kind: 'json', label: 'Exporter en fichier .json', x: x0, y, w: IN, h: 64 });
       y += 84;
     }
+  } else if (tab === 'focus') {
+    // retouches de l'élément ciblé (mode Focus)
+    const w3 = (IN - 24) / 3;
+    const isObj = !!focus && focus.userData.kind === 'object';
+    [[['smaller', 'Plus petit', 'minus'], ['bigger', 'Plus grand', 'plus'], ['drop', 'Au sol', 'down']],
+      [['turnL', 'Tourner ↺', 'rotate'], ['turnR', 'Tourner ↻', 'rotate'], ['dup', 'Dupliquer', 'duplicate']],
+      [['paint', isObj && focusPart ? 'Peindre pièce' : 'Peindre', 'recolor'], ['del', 'Supprimer', 'trash'], ['done', 'Terminer', 'close']],
+    ].forEach(row => {
+      row.forEach(([v, l, ic], i) => add({ kind: 'fx', val: v, label: l, icon: ic, x: x0 + i * (w3 + 12), y, w: w3, h: 76 }));
+      y += 92;
+    });
+    add({ kind: 'label', label: 'DÉPLACER', note: 'pince ailleurs : il suit ta main', x: x0, y, w: IN, h: 40 });
+    y += 56;
   } else {
-    tiles(SHAPE_TOOLS);
-    add({ kind: 'wire', x: x0, y, w: IN, h: 76 });
-    y += 96;
-    add({ kind: 'label', label: 'MODÈLES', note: 'transparents, dessine par-dessus', x: x0, y, w: IN, h: 40 });
-    y += 52;
-    MODELS.forEach(([v, l], i) => add({ kind: 'model', val: v, label: l, x: x0 + i * 168, y, w: 152, h: 128 }));
-    y += 148;
+    // Formes : formes simples, ou objets tout faits (arbre, chaise, maison…) avec leurs couleurs
+    const w2 = (IN - 12) / 2;
+    [['shapes', 'Formes'], ['objets', 'Objets']].forEach(([v, l], i) => add({ kind: 'fseg', val: v, label: l, x: x0 + i * (w2 + 12), y, w: w2, h: 60 }));
+    y += 80;
+    if (fpage === 'shapes' || !objLib().length) {
+      tiles(SHAPE_TOOLS);
+      add({ kind: 'wire', x: x0, y, w: IN, h: 76 });
+      y += 96;
+      add({ kind: 'label', label: 'MODÈLES', note: 'texturés, à taille réelle', x: x0, y, w: IN, h: 40 });
+      y += 52;
+      MODELS.forEach(([v, l], i) => add({ kind: 'model', val: v, label: l, x: x0 + i * 168, y, w: 152, h: 128 }));
+      y += 148;
+    } else {
+      const cats = objCats(), wc = (IN - 12 * (cats.length - 1)) / cats.length;
+      cats.forEach(([v, l], i) => add({ kind: 'ocat', val: v, label: l, x: x0 + i * (wc + 12), y, w: wc, h: 52 }));
+      y += 68;
+      const list = objLib().filter(o => o.cat === ocat), n = 6, wt = (IN - 10 * (n - 1)) / n;
+      list.forEach((o, i) => add({ kind: 'obj', val: o.key, label: o.name, ico: o.ico,
+        x: x0 + (i % n) * (wt + 10), y: y + Math.floor(i / n) * (wt + 10), w: wt, h: wt }));
+      y += Math.ceil(list.length / n) * (wt + 10) + 10;
+      slider('objScale', 'TAILLE');                  // taille avant de poser
+    }
   }
   const top = DOCK_Y - GAP - y;
   for (const o of items) { o.y += top; BUTTONS.push(o); }
@@ -438,6 +486,7 @@ function sliderValue(kind) {
   if (kind === 'sun') return settings.sun / 360;
   if (kind === 'menuScale') return (settings.menuScale - 0.7) / 0.8;
   if (kind === 'reach') return Math.sqrt(settings.reach / REACH_MAX);
+  if (kind === 'objScale') return (settings.objScale - 0.25) / 2.75;
   if (kind === 'alpha') return state.opacity;
   return (radius() - R_MIN) / (R_MAX - R_MIN);
 }
@@ -448,7 +497,8 @@ function sliderText(kind) {
   if (kind === 'ambient') return Math.round(settings.ambient * 100) + ' %';
   if (kind === 'sun') return Math.round(settings.sun) + '°';
   if (kind === 'menuScale') return Math.round(settings.menuScale * 100) + ' %';
-  if (kind === 'reach') return settings.reach > 0 ? Math.round(settings.reach * 100) + ' cm' : 'Sur la main';
+  if (kind === 'objScale') return '×' + settings.objScale.toFixed(2).replace('.', ',');
+  if (kind === 'reach') return settings.reach > 0 ? Math.round(settings.reach * 100) + ' cm' : '0 cm';
   if (kind === 'alpha') return Math.round(state.opacity * 100) + ' %';
   return (radius() * 2000).toFixed(0).replace('.', ',') + ' mm';
 }
@@ -481,6 +531,8 @@ function drawMenu() {
           : tab === 'brush' ? `${BRUSH_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : 'Pinceau'} • ${sliderText('size')}`
           : tab === 'tools' ? (EDIT_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : '')
           : tab === 'settings' ? 'gardés dans ce navigateur'
+          : tab === 'focus' ? nameOf(focus)
+          : tab === 'shapes' && fpage === 'objets' ? (state.tool === 'place' ? ((objLib().find(o => o.key === placeKey) || {}).name || '') + ' • ' + sliderText('objScale') : 'avec leurs couleurs')
           : state.wire ? 'Fil de fer' : 'Plein';
         txt(TITLES[tab], b.x + 28, b.y + 46, '600 28px system-ui', UI.ink);
         txt(meta, b.x + b.w - 28, b.y + 46, '500 24px system-ui', UI.muted, 'right');
@@ -495,6 +547,13 @@ function drawMenu() {
           drawIcon(g, b.val, cx, cy - 16, 44, on ? UI.blue : UI.ink);
           txt(b.label, cx, cy + 36, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : UI.ink, 'center');
         }
+      } else if (b.kind === 'obj') {
+        // objet tout fait : son icône et son nom
+        const on = state.tool === 'place' && placeKey === b.val;
+        rr(b.x, b.y, b.w, b.h, 22, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        txt(b.ico, cx, cy - 12, '44px system-ui', UI.ink, 'center');
+        g.font = `${on ? 600 : 500} 17px system-ui`; g.fillStyle = on ? UI.blue : UI.ink; g.textAlign = 'center';
+        g.fillText(b.label, cx, b.y + b.h - 16, b.w - 10);
       } else if (b.kind === 'sv') {
         g.save();
         g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 28); g.clip();
@@ -545,10 +604,10 @@ function drawMenu() {
         const sx = b.x + b.w - 100, sy = cy - 20;
         rr(sx, sy, 76, 40, 20, on ? UI.blue : UI.line);
         g.beginPath(); g.arc(on ? sx + 56 : sx + 20, cy, 15, 0, 7); g.fillStyle = '#fff'; g.fill();
-      } else if (b.kind === 'toggle' || b.kind === 'seg') {
-        const on = b.kind === 'seg' ? spage === b.val : !!settings[b.val];
+      } else if (b.kind === 'toggle' || b.kind === 'seg' || b.kind === 'fseg' || b.kind === 'ocat') {
+        const on = b.kind === 'seg' ? spage === b.val : b.kind === 'fseg' ? fpage === b.val : b.kind === 'ocat' ? ocat === b.val : !!settings[b.val];
         rr(b.x, b.y, b.w, b.h, 20, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
-        txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : b.kind === 'seg' ? UI.ink : UI.muted, 'center');
+        txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : b.kind === 'toggle' ? UI.muted : UI.ink, 'center');
       } else if (b.kind === 'decor') {
         // vignette du panorama, nom en bas
         const on = settings.decor === b.val, th = thumbs[b.val];
@@ -574,11 +633,11 @@ function drawMenu() {
         const armed = isArmed(b), on = b.kind === 'mirror' && mirror.on;
         const off = b.kind === 'load' && (slots[b.val - 1] || {}).empty;
         rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : on ? UI.sel : isHover && !off ? UI.hover : UI.soft, on ? UI.blue : null, 4);
-        const text = armed ? (b.w < 200 ? 'Sûr ?' : 'Sûr ? Touche encore') : on ? 'Symétrie : oui' : b.label;
+        const text = armed ? (b.w < 240 ? 'Sûr ?' : 'Sûr ? Touche encore') : on ? 'Symétrie : oui' : b.label;
         const fg = armed ? '#fff' : on ? UI.blue : off ? UI.muted : UI.ink;
         g.font = '500 24px system-ui';
         const tw = g.measureText(text).width;
-        const ic = { quit: 'close', clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1', save: 'save', load: 'load', json: 'export' }[b.kind];
+        const ic = b.icon || { quit: 'close', clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1', save: 'save', load: 'load', json: 'export' }[b.kind];
         if (b.w >= 200) { drawIcon(g, ic, cx - tw / 2 - 8, cy, 30, fg); txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg); }
         else txt(text, cx, cy, '500 22px system-ui', fg, 'center');
       }
@@ -645,7 +704,8 @@ if (apercu !== null) {
   menuCanvas.style.cssText = 'position:fixed;right:0;top:0;height:100vh;z-index:9;background:#d9d6cf';
   addEventListener('DOMContentLoaded', () => document.body.appendChild(menuCanvas));
   if (document.body) document.body.appendChild(menuCanvas);
-  if (apercu) { setTab(apercu); setTimeout(drawMenu, 300); }
+  if (apercu === 'objets') fpage = 'objets';             // vr.html?apercu=objets : les objets tout faits
+  if (apercu) { setTab(apercu === 'objets' ? 'shapes' : apercu); setTimeout(drawMenu, 300); }
 }
 
 function afterPick() {
@@ -691,6 +751,7 @@ function slide(b, px, py) {
   else if (b.kind === 'ambient') setSetting('ambient', Math.round(t * 20) / 20);
   else if (b.kind === 'sun') setSetting('sun', Math.round(t * 72) * 5);
   else if (b.kind === 'menuScale') setSetting('menuScale', 0.7 + Math.round(t * 16) / 20);
+  else if (b.kind === 'objScale') setSetting('objScale', Math.max(0.25, Math.round((0.25 + t * 2.75) * 20) / 20));
   else if (b.kind === 'reach') setSetting('reach', Math.round(t * t * REACH_MAX * 100) / 100);
   else state.r = R_MIN + t * (R_MAX - R_MIN);
   shownColor = state.color;
@@ -723,6 +784,15 @@ function pressButton(b) {
   if (kind === 'home') { pinned = autoPin = false; layout(); if (!facing && handMode) toggleMenu(false); drawMenu(); return; }
   if (kind === 'toggle') setSetting(val, !settings[val]);
   if (kind === 'seg') { spage = val; layout(); }
+  if (kind === 'fseg') { fpage = val; layout(); }
+  if (kind === 'ocat') { ocat = val; layout(); }
+  if (kind === 'fx') { focusAction(b); drawMenu(); return; }
+  if (kind === 'obj') {
+    placeKey = val;
+    setTool('place');
+    flash((objLib().find(o => o.key === val) || {}).name + ' : pince pour le poser');
+    afterPick();
+  }
   if (kind === 'bgc') setSetting('bg', val);
   if (kind === 'decor') { setSetting('decor', val); layout(); }
   if (kind === 'json') exportFile();
@@ -1024,6 +1094,337 @@ function navHint() {
   return 'Écarte pour agrandir l\'objet, tourne pour le pivoter';
 }
 
+// ---------- modes de travail, Focus, objets tout faits ----------
+//
+// Quatre modes : Dessin (pinceaux et outils), Formes, Objets (arbre, chaise, maison… avec leurs couleurs), Focus.
+// Raccourcis :
+//   main du menu : pouce + majeur = mode suivant ; main qui dessine : pouce + majeur = Focus (ou retour au mode d'avant) ;
+//   manettes : stick gauche / droite = mode précédent / suivant ; bouton de prise (côté) de la main qui dessine = Focus.
+// Focus : un rayon part de la main qui dessine ; pincer sur un élément le cible (cadre jaune + nom + hauteur).
+//   Puis pincer n'importe où le déplace (il suit la main), l'autre main pincée le tourne / l'agrandit,
+//   et la palette montre ses retouches : plus petit, plus grand, tourner, au sol, dupliquer, peindre, supprimer.
+
+const MODES = [['draw', 'Dessin'], ['shape', 'Formes'], ['object', 'Objets'], ['focus', 'Focus']];
+const modeOf = t => t === 'focus' ? 'focus' : t === 'place' ? 'object' : SHAPES.includes(t) ? 'shape' : 'draw';
+const lastTool = { draw: 'brush', shape: 'cube', object: 'place', focus: 'focus' };
+
+function setMode(m) {
+  if (m !== 'focus') { clearFocus(); prevMode = m; }
+  setTool(lastTool[m]);
+  if (m === 'object') { fpage = 'objets'; const o = objLib().find(x => x.key === placeKey); if (o) ocat = o.cat; }
+  if (m === 'shape') fpage = 'shapes';
+  if (tab === 'shapes' || tab === 'focus') { if (tab === 'focus' && m !== 'focus') tab = null; layout(); }
+  drawMenu();
+  sfx('click');
+  flash('Mode ' + MODES.find(x => x[0] === m)[1] + (m === 'object' ? ' : ' + (objLib().find(x => x.key === placeKey) || {}).name : ''));
+}
+function cycleMode(dir) {
+  const i = MODES.findIndex(x => x[0] === modeOf(state.tool));
+  setMode(MODES[(i + dir + MODES.length) % MODES.length][0]);
+}
+function toggleFocusMode(right) {
+  if (state.tool === 'focus') { setMode(prevMode); return; }
+  prevMode = modeOf(state.tool);
+  setMode('focus');
+  const t = right && pointed(right);                 // on cible tout de suite ce qu'on vise
+  if (t) setFocus(t.obj, t.part);
+}
+
+// l'élément du dessin qui contient le nœud n (le dessin lui-même ne compte pas)
+function topOf(n) {
+  while (n && n.parent && n.parent !== drawing) n = n.parent;
+  return n && n.parent === drawing ? n : null;
+}
+// ce que vise la main : d'abord ce qu'elle touche, sinon ce que touche son rayon (jusqu'à 6 m)
+const ray = new THREE.Raycaster();
+ray.far = 6;
+ray.params.Line.threshold = 0.02;
+ray.params.Points.threshold = 0.02;
+function pointed(inp) {
+  const near = hitTest(inp.pos);
+  if (near) return { obj: near, part: near.userData.kind === 'object' ? partUnder(near, inp.pos) : null, at: inp.pos.clone(), near: true };
+  ray.set(inp.base, inp.dir);
+  ray.camera = renderer.xr.getCamera();               // les étiquettes (sprites) en ont besoin
+  const h = ray.intersectObjects(drawing.children, true).find(x => x.object.visible);
+  if (!h) return null;
+  const obj = topOf(h.object);
+  return obj ? { obj, part: obj.userData.kind === 'object' && h.object.isMesh ? h.object : null, at: h.point } : null;
+}
+
+const focusBox = new THREE.Box3Helper(new THREE.Box3(), 0xffd166);
+focusBox.material.depthTest = false;
+focusBox.material.transparent = true;
+focusBox.renderOrder = 7;
+focusBox.visible = false;
+const focusLabel = makeLabel(512, 0.16);
+focusLabel.visible = false;
+const laser = new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+  new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.6 }),
+);
+laser.frustumCulled = false;
+laser.visible = false;
+scene.add(focusBox, focusLabel, laser);
+
+function nameOf(o) {
+  const KIND_NAMES = { stroke: 'Trait', fill: 'Remplissage', ruler: 'Règle', mirror: 'Reflet', cube: 'Cube', sphere: 'Sphère',
+    cylinder: 'Cylindre', cone: 'Cône', plane: 'Plan' };
+  return (o && (objName(o) || KIND_NAMES[o.userData.kind])) || 'Élément';
+}
+
+function setFocus(o, part = null) {
+  focus = o;
+  focusPart = part;
+  sfx('tick');
+  tab = 'focus';
+  layout();
+  if (!menu.visible) openInFront();                // la palette montre les retouches de l'élément
+  drawMenu();
+  flash('Focus : ' + nameOf(o));
+}
+function clearFocus() {
+  if (!focus && tab !== 'focus') return;
+  focus = focusPart = null;
+  focusBox.visible = focusLabel.visible = false;
+  if (tab === 'focus') {
+    tab = null;
+    layout();
+    if (autoPin) { autoPin = pinned = false; if (!facing) toggleMenu(false); }
+  }
+  drawMenu();
+}
+
+// retouches de la palette (onglet Focus) ; tout s'annule
+function focusAction(b) {
+  const o = focus, v = b.val;
+  if (!o) return;
+  if (v === 'smaller') scaleObj(o, 0.8);
+  if (v === 'bigger') scaleObj(o, 1.25);
+  if (v === 'turnL') turnObj(o, Math.PI / 4);
+  if (v === 'turnR') turnObj(o, -Math.PI / 4);
+  if (v === 'drop') { dropObj(o); flash('Posé'); }
+  if (v === 'paint' && recolorObj(o, state.color, focusPart)) flash(focusPart ? 'Pièce peinte' : 'Peint');
+  if (v === 'dup') {
+    const w = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(_cq).setY(0).normalize().multiplyScalar(Math.max(w.x, w.z) + 0.1);
+    setFocus(duplicateObj(o, side));
+  }
+  if (v === 'del' && confirmFirst(b, true)) { removeObj(o); clearFocus(); flash('Supprimé • glisse 2 doigts vers la gauche pour annuler'); }
+  if (v === 'done') setMode(prevMode);
+}
+
+function updateFocus(right) {
+  if (focus && (focus.parent !== drawing)) clearFocus();       // annulé, effacé…
+  if (state.tool !== 'focus' && (focus || tab === 'focus')) clearFocus();
+  // rayon (Focus, et outils qui visent un dessin) : vers l'élément visé, sinon 1,5 m dans le vide ;
+  // caché quand la main touche déjà ce qu'elle vise
+  const aim = toolAim.on ? toolAim.aim : null;
+  laser.visible = !!right && toolAim.on && !(aim && aim.near && state.tool !== 'focus');
+  laser.material.color.set(state.tool === 'focus' ? 0xffd166 : state.tool === 'eraser' ? 0xff4d4f : state.tool === 'recolor' ? state.color : 0x9db4ff);
+  if (laser.visible) {
+    const a = laser.geometry.attributes.position;
+    const end = aim ? aim.at : _a.copy(right.base).addScaledVector(right.dir, 1.5);
+    a.setXYZ(0, right.base.x, right.base.y, right.base.z);
+    a.setXYZ(1, end.x, end.y, end.z);
+    a.needsUpdate = true;
+    laser.material.opacity = aim ? 0.9 : 0.35;
+    if (aim && aim.obj === focus && aim.part !== focusPart) { focusPart = aim.part; layout(); drawMenu(); }
+  }
+  const box = focus || (state.tool === 'focus' && aim && aim.obj);
+  focusBox.visible = !!box;
+  if (box) {
+    focusBox.box.setFromObject(box).expandByScalar(0.01);
+    focusBox.material.color.set(focus ? 0xffd166 : 0xffffff);
+    focusBox.material.opacity = focus ? 0.65 + 0.35 * Math.sin(performance.now() / 160) : 0.5;
+  }
+  focusLabel.visible = !!focus;
+  if (focus) {
+    const b = focusBox.box, h = b.max.y - b.min.y;
+    setLabel(focusLabel, `${nameOf(focus)} • ${h >= 1 ? h.toFixed(2).replace('.', ',') + ' m' : Math.round(h * 100) + ' cm'}`, true);
+    focusLabel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.08, (b.min.z + b.max.z) / 2);
+  }
+}
+
+// objets : aperçu transparent qui suit la main, posé sur la table, le lit… ou le sol
+let placeGhost = null, placeGhostKey = null;
+function ghostFor(key) {
+  if (placeGhostKey === key) return placeGhost;
+  if (placeGhost) scene.remove(placeGhost);
+  placeGhost = buildObject(key);
+  placeGhostKey = key;
+  if (placeGhost) {
+    placeGhost.traverse(n => {
+      if (!n.isMesh) return;
+      n.material = n.material.clone();
+      n.material.transparent = true; n.material.opacity = 0.5; n.material.depthWrite = false;
+      n.castShadow = false;
+    });
+    scene.add(placeGhost);
+  }
+  return placeGhost;
+}
+const faceHead = at => Math.atan2(head.x - at.x, head.z - at.z);
+const objBoxes = {};
+const objBox = key => objBoxes[key] || (objBoxes[key] = new THREE.Box3().setFromObject(buildObject(key) || new THREE.Group()));
+// où poser l'objet visé par la main : sur ce qu'il y a dessous (vrai meuble, dessin, sol), tourné vers soi,
+// ou dos au vrai mur s'il y en a un tout près
+let spot = null;
+function placeSpot(p) {
+  const k = settings.objScale || 1;
+  roomHit.surface = null;
+  const at = new THREE.Vector3(p.x, surfaceY(p), p.z);
+  const table = roomHit.surface && Math.abs(roomHit.surface.m.elements[13] - at.y) < 0.05 ? roomHit.surface : null;
+  let yaw = faceHead(at);
+  const wall = wallNear(at);
+  if (wall) {
+    yaw = Math.atan2(wall.n.x, wall.n.z);                     // l'avant de l'objet vers la pièce
+    at.addScaledVector(wall.n, -objBox(placeKey).min.z * k - wall.d);
+  }
+  return { at, yaw, k, wall: wall && wall.e, table };
+}
+const PLACE_ON = { table: 'la table', couch: 'le canapé', bed: 'le lit', desk: 'le bureau', storage: 'le meuble', floor: 'le sol' };
+function updatePlace(right, show) {
+  const g = state.tool === 'place' ? ghostFor(placeKey) : null;
+  if (placeGhost) placeGhost.visible = !!(g && right && show);
+  spot = g && right && show ? placeSpot(right.pos) : null;
+  showRoomPlane(spot && (spot.wall || spot.table));
+  if (!spot) return;
+  g.position.copy(spot.at);
+  g.rotation.set(0, spot.yaw, 0);
+  g.scale.setScalar(spot.k);
+}
+function placeHint() {
+  const name = (objLib().find(o => o.key === placeKey) || {}).name || 'Objet';
+  const where = !spot ? '' : spot.wall ? ' • contre le mur' : spot.table ? ' • sur ' + (PLACE_ON[spot.table.label] || 'le meuble') : '';
+  return `${name} ${sliderText('objScale')}${where} • pince pour poser`;
+}
+
+// raccourcis : pouce + majeur, sticks, bouton de prise
+function updateShortcuts(left, right) {
+  for (const inp of inputs) {
+    if (inp.midTap) {
+      if (inp === right) toggleFocusMode(right);
+      else if (inp === left) cycleMode(1);
+    }
+    if (inp.stick) cycleMode(inp.stick);
+    inp.midTap = false;
+    inp.stick = 0;
+  }
+  lastTool[modeOf(state.tool)] = state.tool;
+}
+
+// ---------- la vraie pièce (détection des plans du Quest) ----------
+// Le casque connaît le sol, les murs, les tables, le canapé… (configuration de l'espace du Quest).
+// Les objets se posent sur les vrais meubles et se calent contre les vrais murs ; « Au sol » s'en sert aussi.
+
+const room = new Map();                                       // XRPlane -> { vertical, label, m, inv, poly }
+function updateRoom(frame) {
+  const ref = renderer.xr.getReferenceSpace();
+  if (!frame || !frame.detectedPlanes || !ref) return;
+  for (const pl of room.keys()) if (!frame.detectedPlanes.has(pl)) room.delete(pl);
+  frame.detectedPlanes.forEach(pl => {
+    const pose = frame.getPose(pl.planeSpace, ref);
+    if (!pose) return;
+    let e = room.get(pl);
+    if (!e) { e = { m: new THREE.Matrix4(), inv: new THREE.Matrix4(), poly: [], t: -1 }; room.set(pl, e); }
+    e.vertical = pl.orientation === 'vertical';
+    e.label = pl.semanticLabel || '';
+    e.m.fromArray(pose.transform.matrix);
+    e.inv.copy(e.m).invert();
+    if (e.t !== pl.lastChangedTime) { e.poly = pl.polygon.map(q => [q.x, q.z]); e.t = pl.lastChangedTime; }
+  });
+}
+function inPoly(x, z, poly, margin = 0) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+  }
+  if (inside || !margin) return inside;
+  return poly.some(([px, pz]) => Math.hypot(px - x, pz - z) < margin);
+}
+const _rl = new THREE.Vector3(), _rn = new THREE.Vector3();
+// vraie surface horizontale (table, lit, canapé…) sous le point pw, pas plus haut que below ; sinon null
+function roomSurface(pw, below) {
+  let best = null, plane = null;
+  for (const e of room.values()) {
+    if (e.vertical || e.label === 'ceiling') continue;
+    _rl.copy(pw).applyMatrix4(e.inv);
+    const y = pw.y - _rl.y;                                   // hauteur du plan à cet endroit
+    if (y > below || !inPoly(_rl.x, _rl.z, e.poly)) continue;
+    if (best === null || y > best) { best = y; plane = e; }
+  }
+  roomHit.surface = plane;
+  return best;
+}
+setRoomSurface(roomSurface);
+// vrai mur à moins de maxD du point : normale (vers la pièce, horizontale) et distance ; sinon null
+function wallNear(pw, maxD = 0.35) {
+  let best = null;
+  for (const e of room.values()) {
+    if (!e.vertical) continue;
+    _rl.copy(pw).applyMatrix4(e.inv);                         // repère du plan : y = distance au mur
+    if (Math.abs(_rl.y) > maxD || !inPoly(_rl.x, _rl.z, e.poly, 0.1)) continue;
+    if (best && Math.abs(_rl.y) >= best.d) continue;
+    _rn.set(0, 1, 0).transformDirection(e.m);
+    if (_rl.y < 0) _rn.negate();
+    _rn.y = 0;
+    if (_rn.lengthSq() < 1e-4) continue;
+    best = { d: Math.abs(_rl.y), n: _rn.clone().normalize(), e };
+  }
+  return best;
+}
+const roomHit = { surface: null };
+
+// contour discret du vrai meuble ou du mur utilisé pour poser un objet
+const roomLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7cff9a, transparent: true, opacity: 0.8 }));
+roomLine.frustumCulled = false;
+roomLine.visible = false;
+scene.add(roomLine);
+let roomLineOf = null;
+function showRoomPlane(e) {
+  roomLine.visible = !!e;
+  if (!e) return;
+  if (roomLineOf !== e || roomLine.userData.t !== e.t) {
+    roomLine.geometry.setFromPoints(e.poly.map(([x, z]) => new THREE.Vector3(x, 0.004, z)));
+    roomLineOf = e; roomLine.userData.t = e.t;
+  }
+  roomLine.matrixAutoUpdate = false;
+  roomLine.matrix.copy(e.m);
+  roomLine.matrixWorldNeedsUpdate = true;
+}
+
+// ---------- grille aux pieds : un disque de grille qui te suit, pour juger la hauteur du sol en marchant ----------
+const footGrid = new THREE.Mesh(
+  new THREE.PlaneGeometry(3.2, 3.2),
+  new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { c: { value: new THREE.Vector2() }, col: { value: new THREE.Color(0xffffff) } },
+    vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
+    fragmentShader: `varying vec2 w; uniform vec2 c; uniform vec3 col;
+      float grid(float s, float lw) { vec2 g = abs(fract(w / s - 0.5) - 0.5) * s; vec2 f = fwidth(w);
+        vec2 l = 1.0 - smoothstep(vec2(lw), vec2(lw) + f, g); return max(l.x, l.y); }
+      void main() {
+        float fade = 1.0 - smoothstep(0.45, 1.5, length(w - c));
+        float a = max(grid(0.1, 0.0015) * 0.28, grid(0.5, 0.004) * 0.75) * fade;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(col, a);
+      }`,
+  }),
+);
+footGrid.rotation.x = -Math.PI / 2;
+footGrid.position.y = 0.003;
+footGrid.renderOrder = 1;
+footGrid.visible = false;
+scene.add(footGrid);
+function updateFootGrid() {
+  footGrid.visible = !!settings.footGrid;
+  if (!footGrid.visible) return;
+  footGrid.position.x = head.x;
+  footGrid.position.z = head.z;
+  footGrid.material.uniforms.c.value.set(head.x, head.z);
+}
+
 // ---------- curseur et consigne ----------
 
 const hint = makeLabel(1024, 0.3);           // consigne : dit quoi faire maintenant
@@ -1047,30 +1448,51 @@ scene.add(reachLine);
 
 let wasPressed = false, blocked = false;
 
+const PICK_AT_RANGE = ['grab', 'duplicate', 'eraser', 'picker', 'recolor'];
+const toolAim = { on: false, aim: null };
 function updateTools(right) {
   if (!right) {
+    toolAim.on = false; toolAim.aim = null;
     if (wasPressed) end();
     wasPressed = false;
     cursor.visible = eraserCursor.visible = ghost.visible = reachLine.visible = false;
     updateHover(null);
+    updatePlace(null, false);
     return;
   }
   const hit = menuHit(right.tip);
   const p = right.pos.clone();
+  // viser de loin : Focus et outils qui visent un dessin (Déplacer, Dupliquer, Gomme, Pipette, Recolorer)
+  toolAim.on = !hit.near && !held() && !drag && (state.tool === 'focus' || PICK_AT_RANGE.includes(state.tool));
+  toolAim.aim = toolAim.on ? pointed(right) : null;
 
   if (right.pressed && !wasPressed) {
     blocked = hit.near || !!drag || !!nav;    // un pincement près de la palette ou pendant une retouche ne dessine pas
-    if (!blocked) begin(p);
+    if (!blocked) {
+      if (state.tool === 'place') {
+        // objet tout fait : posé sur ce qu'il y a sous la main, tourné vers soi
+        const s = placeSpot(p);
+        if (placeObject(placeKey, s.at, s.yaw, s.k)) flash((objLib().find(o => o.key === placeKey) || {}).name + ' posé' + (s.wall ? ' contre le mur' : ''));
+      } else if (state.tool === 'focus') {
+        const t = pointed(right);
+        if (t && t.obj !== focus) setFocus(t.obj, t.part);
+        else if (focus) { setTool('grab'); begin(p, focus); setTool('focus'); }   // pincer ailleurs : l'élément suit la main
+        else flash('Vise un élément avec le rayon');
+      } else if (PICK_AT_RANGE.includes(state.tool)) begin(p, toolAim.aim ? toolAim.aim.obj : null);
+      else begin(p);
+    }
   } else if (right.pressed && !blocked) {
     if (!nav) move(p, right.pressure);       // pendant la retouche, l'autre main pilote l'objet
   }
   else if (!right.pressed && wasPressed && !blocked) end();
   wasPressed = right.pressed;
-  updateHover(hit.near ? null : p);   // cadre autour du dessin visé
+  const special = state.tool === 'place' || state.tool === 'focus';
+  updateHover(hit.near || special ? null : p, toolAim.aim && !special ? toolAim.aim.obj : null);   // cadre autour du dessin visé (le Focus a le sien)
 
   const erasing = state.tool === 'eraser';
   const show = !hit.near;
-  cursor.visible = show && !erasing;
+  updatePlace(right, show);
+  cursor.visible = show && !erasing && state.tool !== 'place';
   eraserCursor.visible = show && erasing;
   cursor.position.copy(p);
   eraserCursor.position.copy(p);
@@ -1099,6 +1521,8 @@ function hintText(right) {
   if (drag) return follow ? 'Lâche : la palette restera là et te suivra' : 'Lâche : la palette restera fixée là';
   if (!settings.hints) return '';                    // consignes coupées : seuls les messages courts restent
   if (held()) return 'Emmène-le • pince l\'autre main : tourner, agrandir';
+  if (state.tool === 'focus' && focus) return nameOf(focus) + ' • pince pour le déplacer';
+  if (state.tool === 'place' && right) return placeHint();
   if (!right || (tab && !pinned)) return '';
   return toolHint();
 }
@@ -1115,11 +1539,12 @@ function updateHint(left, right) {
 // ---------- boucle ----------
 
 let lastFrame = performance.now(), shadowTick = 0;
-renderer.setAnimationLoop(() => {
+renderer.setAnimationLoop((time, frame) => {
   const nowT = performance.now(), dt = (nowT - lastFrame) / 1000;
   lastFrame = nowT;
   if (renderer.xr.isPresenting) {
     inputs.forEach(updateInput);
+    updateRoom(frame);
     // « left » = main du menu (droite par défaut), « right » = main qui dessine (gauche par défaut) ;
     // le réglage « Dessiner à droite » les échange
     const left = bySide(settings.rightDraw ? 'left' : 'right'), right = bySide(settings.rightDraw ? 'right' : 'left');
@@ -1132,10 +1557,13 @@ renderer.setAnimationLoop(() => {
       inp.swipeDir = 0;
       if (!action && !nav) { if (dir < 0) undo(); else redo(); }
     }
+    updateShortcuts(left, right);
     for (const inp of inputs) updatePeace(inp);
     updateMenu(left, right);
+    updateFootGrid();
     updateNav(left, right);
     updateTools(right);
+    updateFocus(right);
     updateGuides();
     updatePhysics(dt);
     followSun(head);
@@ -1163,7 +1591,7 @@ async function enter(mode) {
   try {
     const session = await navigator.xr.requestSession(mode, {
       requiredFeatures: ['local-floor'],
-      optionalFeatures: ['hand-tracking'],
+      optionalFeatures: ['hand-tracking', 'plane-detection'],   // plans : vrais murs, tables, lit…
     });
     const ar = mode === 'immersive-ar';
     scene.background = ar ? null : BG;

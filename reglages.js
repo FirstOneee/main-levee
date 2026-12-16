@@ -27,6 +27,8 @@ export const DEFAULTS = {
   shadows: false,     // casque : ombres des dessins au sol (aussi sur le vrai sol en passthrough)
   bg: '#0c0c10',      // casque, mode VR : couleur du fond
   menuScale: 1,       // casque : taille de la palette
+  footGrid: true,     // casque : grille au sol autour des pieds (suit la tête)
+  objScale: 1,        // casque : taille des objets tout faits avant de les poser (×0,25 à ×3)
   reach: 0,           // casque : portée, distance du point de tracé devant la main (0 à 1,5 m)
   decor: 'none',      // décor 360° (casque en mode VR ; téléphone : remplace l'image de la caméra)
 };

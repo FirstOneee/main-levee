@@ -25,11 +25,13 @@
     <h1>algoCodux • dessin dans l'espace</h1>
     <p>Main gauche : pincer pour dessiner. Main droite : tourne la paume vers toi, une petite barre apparaît (Couleur, Pinceaux, Outils, Formes). Touche un onglet avec l'index gauche pour ouvrir son menu, glisse le doigt sur les curseurs. Pince la poignée sous la barre pour poser le menu où tu veux (au-dessus de toi, sur le côté) : il te suit quand tu marches, ou reste fixé (bouton « Me suit »). Un V tenu le ramène devant toi. Pour dessiner plus loin : pince avec l'autre main et avance-la (recule-la pour revenir). Manettes : la gâchette gauche dessine, la barre suit la manette droite. Réglages › « Dessiner à droite » inverse les mains.</p>
     <p>Se déplacer : en vrai, en marchant. Tout est à taille réelle et posé sur ton vrai sol ; prévois un espace dégagé. Pour retoucher un dessin : tiens-le avec l’outil Déplacer (main gauche) et pince la droite, puis écarte ou tourne. Outils › « Recaler » remet tout à taille réelle, au sol.</p>
+    <p>Modes : Dessin, Formes, Objets, Focus. Raccourcis : pouce + majeur de la main du menu = mode suivant ; pouce + majeur de la main qui dessine = Focus (manettes : stick gauche / droite = mode, bouton de prise = Focus). Focus : un rayon part de ta main, pince un élément pour le cibler, puis pince ailleurs pour le déplacer ; la palette propose plus petit, plus grand, tourner, au sol, dupliquer, peindre, supprimer. Objets (Formes › Objets) : arbre, chaise, maison… avec leurs couleurs, posés sur la table ou le sol sous ta main (aussi sur tes vrais meubles et contre tes vrais murs), à la taille choisie. Déplacer, Gomme, Pipette, Dupliquer, Recolorer visent aussi de loin, au rayon.</p>
     <p>Annuler : index + majeur tendus, glisse vite la main vers la gauche. Vers la droite : rétablir. N'importe quelle main (manettes : A ou X annule, B ou Y rétablit).</p>
     <button id="btn-ar" disabled>Entrer (passthrough)</button>
     <button id="btn-vr" disabled>Entrer (VR)</button>
     <p id="msg"></p>
   </div>
+  <script src="objets.js"></script>   <!-- bibliothèque d'objets partagée avec l'ordinateur (arbre, chaise, maison…) -->
   <script type="module" src="vr.js"></script>
 </body>
 </html>

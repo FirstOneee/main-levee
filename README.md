@@ -4,11 +4,13 @@ Une application de dessin en 3D qu'on pilote avec ses mains, sans souris ni clav
 
 Le détail du projet, des gestes et des outils est dans [BRIEF.md](BRIEF.md).
 
+**Version de démonstration : l'ordinateur (webcam).** C'est elle que nous présentons et que nous continuons d'améliorer en priorité. Le casque VR est un bonus, amélioré quand l'ordinateur est prêt. La version téléphone reste en ligne mais n'évolue plus (corrections seulement).
+
 ## Essayer tout de suite (sans rien installer)
 
-- **Téléphone** (remplace le casque : on vise la pièce et on dessine dedans) : https://firstoneee.github.io/main-levee/
-- **Ordinateur** (webcam) : même lien. Sur téléphone, la version webcam reste dispo avec `?ordi` à la fin du lien.
-- **Casque VR** : https://firstoneee.github.io/main-levee/vr.html
+- **Ordinateur** (webcam), la démo : https://firstoneee.github.io/main-levee/
+- **Casque VR** (bonus) : https://firstoneee.github.io/main-levee/vr.html
+- **Téléphone** (n'évolue plus : on vise la pièce et on dessine dedans) : même lien que l'ordinateur, ouvert sur un téléphone. Sur téléphone, la version webcam reste dispo avec `?ordi` à la fin du lien.
 
 Autorise la caméra (et les mouvements sur iPhone). Sur téléphone : tiens-le d'une main, mets l'autre devant la caméra et pince pour dessiner, ou dessine au doigt.
 
@@ -79,9 +81,9 @@ Résultats mesurés :
 
 | Membre | Part du travail |
 |---|---|
-| Kilian Ravet | [à compléter] |
-| Jean-José [nom] | [à compléter] |
-| Swann [nom] | [à compléter] |
+| Kilian Ravet | Code, avec Jean-José : base des trois versions, moteur commun p5.js (`moteur.js`), version téléphone, menu du casque (barre au poignet, menu qu'on pose), gestes (annuler au glissé, V, navigation à deux mains), banc d'essai des gestes |
+| Jean-José [nom] | Code, avec Kilian : atelier de la version ordinateur (objets tout faits, matières, ambiances, thèmes), réglages et sauvegardes, décors 360°, casque (dessin main gauche et menu main droite, déplacement en marchant, mode Focus, objets en couleur, vraie pièce) |
+| Swann [nom] | Toute la direction artistique : identité visuelle, charte graphique, couleurs et typographies, rendu de l'interface |
 
 ## Usage de l'IA
 
@@ -93,6 +95,6 @@ Ressources externes : détection des mains MediaPipe (Google), bibliothèques p5
 
 1. Crée une branche : `git checkout -b ma-modif`
 2. Fais ta modif, teste-la, puis ouvre une pull request.
-3. Règle du projet : **toute modif de la version ordinateur doit être reportée pareil sur la version casque et téléphone**. Ordinateur et téléphone partagent `moteur.js` (p5.js) ; le casque a son propre moteur `core3d.js` (three.js), une fonction de dessin s'écrit donc dans les deux.
+3. Règle du projet : **les nouveautés vont d'abord sur la version ordinateur** (la démo). Le casque peut les recevoir ensuite, en bonus ; il a son propre moteur `core3d.js` (three.js), une fonction de dessin s'y écrit donc à part. Le téléphone partage `moteur.js` avec l'ordinateur mais n'évolue plus : on n'y fait que des corrections.
 
 Une idée ou un bug : ouvre une issue sur GitHub.
