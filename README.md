@@ -40,24 +40,26 @@ npm install
 - **Pincer pouce + index** : dessiner avec l'outil choisi.
 - **V (index + majeur) tenu immobile** : ouvrir la palette (sur casque : tourner la paume gauche vers soi).
 - **Index + majeur tendus, glisser vite vers la gauche** : annuler. **Vers la droite** : rétablir.
-- **Autre main ouverte qui bouge** : tourner autour du dessin. **Autre main pincée** : déplacer la scène.
-- **Deux mains pincées** : écarter pour zoomer, rapprocher pour dézoomer.
+- **Main gauche (ordi), poing fermé qui bouge** : se déplacer dans l'espace, comme un joystick. **Main ouverte qui bouge** : tourner la tête. La main droite dessine (inversable dans la palette, Réglages).
+- **Deux mains pincées** : écarter pour avancer, rapprocher pour reculer.
 - **Poing fermé 1,2 s** : tout effacer.
 
 ## Organisation du code
 
 | Fichier | Rôle |
 |---|---|
-| `index.html` + `sketch.js` | Version ordinateur et téléphone (p5.js + MediaPipe) |
-| `ar.html` + `ar.js` | Version téléphone : caméra arrière + gyroscope, remplace le casque (three.js + MediaPipe) |
-| `vr.html` + `vr.js` | Version casque (three.js + WebXR) |
-| `core3d.js` | Moteur de dessin 3D partagé par le casque et le téléphone (traits, formes, annuler) |
-| `presentation/` | Slides de présentation du projet |
+| `moteur.js` | Moteur de dessin 3D en p5.js, partagé par l'ordinateur et le téléphone (traits, formes, modèles, annuler, export .obj, pont WebXR du mode pièce) |
+| `index.html` + `sketch.js` | Version ordinateur (p5.js + MediaPipe) |
+| `ar.html` + `ar.js` | Version téléphone : caméra arrière + gyroscope, remplace le casque (p5.js + MediaPipe, mode pièce en WebXR) |
+| `vr.html` + `vr.js` + `core3d.js` | Version casque, restée en three.js + WebXR (`core3d.js` est son moteur) |
+| `modeles/` | Modèles de référence : `.obj` (silhouettes, ordinateur et téléphone) et `.glb` (casque) |
+
+La présentation du projet (slides) et la doc « Comment ça marche » sont dans Figma, fichier « dessin », pages « Présentation V6 » et « Doc • Comment ça marche ».
 
 ## Participer
 
 1. Crée une branche : `git checkout -b ma-modif`
 2. Fais ta modif, teste-la, puis ouvre une pull request.
-3. Règle du projet : **toute modif de la version ordinateur doit être reportée pareil sur la version casque et téléphone**. Le dessin 3D commun est dans `core3d.js` : une modif là profite aux deux.
+3. Règle du projet : **toute modif de la version ordinateur doit être reportée pareil sur la version casque et téléphone**. Ordinateur et téléphone partagent `moteur.js` (p5.js) ; le casque a son propre moteur `core3d.js` (three.js), une fonction de dessin s'écrit donc dans les deux.
 
 Une idée ou un bug : ouvre une issue sur GitHub.

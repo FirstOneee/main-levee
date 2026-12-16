@@ -6,7 +6,7 @@
 
 ## Version ordinateur (webcam)
 
-Technologies : p5.js (rendu 3D) et MediaPipe HandLandmarker (détection des mains).
+Technologies : p5.js 1.11 (rendu 3D, moteur commun `moteur.js` avec le téléphone) et MediaPipe HandLandmarker (détection des mains).
 
 Main qui dessine (la main droite, ou la seule main visible) :
 
@@ -19,17 +19,17 @@ Main qui dessine (la main droite, ou la seule main visible) :
 | Poing bien fermé 1,2 s | Tout effacer (jamais pendant ou juste après un pincement) |
 | Index et majeur tendus, glisser vite vers la gauche / la droite (n'importe quelle main) | Annuler / rétablir |
 
-Deuxième main (navigation) :
+Main gauche (navigation ; les rôles s'inversent dans la palette, section Réglages). On se promène dans un grand espace noir au sol quadrillé, quasi infini (une salle de classe viendra plus tard) :
 
 | Geste | Action |
 |---|---|
-| Main ouverte qui bouge | Tourner autour du dessin |
-| Pincer et tirer | Déplacer la scène |
-| Les deux mains pincées | Écarter pour zoomer, rapprocher pour dézoomer |
+| Poing fermé qui bouge | Se déplacer, comme un joystick : gauche / droite, haut / bas, poing vers l'écran = avancer, vers soi = reculer. Plus on s'éloigne du point de départ, plus on va vite |
+| Main ouverte qui bouge | Tourner la tête (gauche, droite, haut, bas) |
+| Les deux mains pincées | Écarter pour avancer, rapprocher pour reculer |
 
 Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, déplacer (on pince un dessin et on l'emmène où on veut), règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
 
-La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Une grille au sol et l'ombre du curseur aident à lire la profondeur.
+La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Le sol quadrillé et l'ombre du curseur aident à lire la profondeur.
 
 ## Version téléphone (remplace le casque)
 
@@ -45,7 +45,7 @@ En attendant un casque, le téléphone en fait office : la caméra arrière mont
 | 2 doigts | Déplacer et agrandir le dessin |
 | Tap à 2 doigts / 3 doigts | Annuler / rétablir |
 
-Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, distance du dessin au doigt). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
+Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, exporter en .obj, recentrer, distance du dessin au doigt). Opacité réglable dans l'onglet Couleur. Rendu en p5.js, même moteur que l'ordinateur (`moteur.js`). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
 
 ## Version casque (Meta Quest)
 
