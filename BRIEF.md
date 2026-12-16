@@ -16,6 +16,8 @@ Main qui dessine (la main droite, ou la seule main visible) :
 | V (index et majeur) tenu immobile 0,5 s | Ouvrir ou fermer la palette |
 | Palette ouverte : pincer sur un bouton | Cliquer le bouton (un rond sert de curseur) |
 | Palette ouverte : pincer la barre du haut | Déplacer la palette |
+| Palette ouverte : pincer une glissière et bouger la main | Régler (lumière, soleil, brillance, arrondi…) |
+| Palette ouverte : pincer le fond et tirer | Faire défiler la palette |
 | Poing bien fermé 1,2 s | Tout effacer (jamais pendant ou juste après un pincement) |
 | Index et majeur tendus, glisser vite vers la gauche / la droite (n'importe quelle main) | Annuler / rétablir |
 
@@ -27,7 +29,17 @@ Deuxième main (navigation) :
 | Pincer et tirer | Déplacer la scène |
 | Les deux mains pincées | Écarter pour zoomer, rapprocher pour dézoomer |
 
-Palette : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, déplacer (on pince un dessin et on l'emmène où on veut), règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
+Palette, onglet Outils : crayon, pinceau, remplissage (on fait le tour d'une zone, elle se remplit), gomme, déplacer (on pince un dessin et on l'emmène où on veut), règle (ligne droite aimantée sur les axes), cube, sphère, cylindre, 8 couleurs, 3 tailles, formes pleines ou en fil de fer, annuler, rétablir, vider. Une consigne près du curseur dit quoi faire à chaque étape (« Pince à un coin du cube », « Garde pincé, écarte, relâche pour poser »).
+
+La palette a cinq onglets, qu'on choisit en pinçant (fichiers `studio.js` et `objets.js`) :
+
+- **Outils** : les outils de dessin ci-dessus.
+- **Objets** : une bibliothèque de 48 objets tout faits, rangés en cinq catégories. Maison : maison, cabane, immeuble, tour, mur, porte, fenêtre, escalier, clôture, colonne. Meubles : lit, table, chaise, canapé, bureau, étagère, armoire, lampe, tapis, télé, baignoire, frigo. Nature : pot de fleur, arbre, sapin, palmier, buisson, fleur, cactus, rocher, champignon. Ville : lampadaire, banc, voiture, panneau, feu tricolore, boîte aux lettres, fontaine, poubelle. Divers : personnage, bonhomme de neige, fusée, robot, cadeau, gâteau, tasse, ballon, globe. On pince un objet, puis on pince dans la scène pour le poser : un aperçu suit la main, l'objet se pose au sol quand on en est proche, et garder pincé en glissant la main de côté le fait tourner (crans de 15°). Taille et rotation se règlent avant de poser (R au clavier tourne de 45°). Un objet posé se déplace, se gomme et s'annule comme un dessin, et l'outil Matière repeint seulement la pièce visée (la porte, le toit, la couverture du lit…).
+- **Matières** : comme dans Blender, on donne une matière aux blocs, sphères, cylindres et surfaces remplies : uni, bois, béton, brique, tissu, métal, marbre, damier. Les textures sont fabriquées par le programme (sans image à télécharger) et se raccordent sans couture : le motif garde sa taille sur un grand bloc. Chaque matière peut garder ses couleurs naturelles ou être teintée par la couleur choisie, et sa brillance se règle. Les nouvelles formes prennent la matière en cours ; l'outil **Matière** la donne à un dessin déjà posé (on pince, on peut passer sur plusieurs dessins d'affilée, annuler fonctionne).
+- **Ambiance** : la scène autour du dessin. Sept ambiances fournies (Nuit, Studio, Plan, Atelier, Loft, Plein air, Crépuscule), et on crée les siennes : décor 360° (les panoramas Poly Haven du dossier `decors/`), couleur du fond, sol (grille, uni, bois, béton, marbre, damier ou rien), lumière ambiante, force, hauteur et chaleur du soleil.
+- **Thème** : les couleurs de l'interface. Cinq thèmes fournis (Papier, Nuit, Blender, Menthe, Contraste), et on crée les siens : on choisit la teinte à changer (fond, texte, accent), puis sa couleur, et l'arrondi des boutons.
+
+Retoucher une ambiance ou un thème fourni en crée une copie à soi (« Ma scène 1 », « Mon thème 1 ») : les modèles ne changent jamais. Les créations et les choix en cours restent dans le navigateur. Au clavier, en secours : T passe au thème suivant, E à l'ambiance suivante.
 
 La profondeur est estimée d'après la taille de la main à l'image : plus la main est proche de la webcam, plus le trait est en avant. Une grille au sol et l'ombre du curseur aident à lire la profondeur.
 

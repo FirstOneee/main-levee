@@ -16,20 +16,22 @@
     #hud{position:fixed;left:16px;bottom:16px;color:#ddd;font-size:14px;line-height:1.5;z-index:2;pointer-events:none}
     #hud small{color:#888}
 
-    :root{--paper:#fbf9f4;--ink:#151515;--muted:#8a857a;--line:#e6e0d3;--accent:#1d3cff}
+    :root{--paper:#fbf9f4;--ink:#151515;--muted:#8a857a;--line:#e6e0d3;--accent:#1d3cff;--soft:var(--soft);--round:1}
+    /* thème : couleurs et arrondi réglés par studio.js (onglet Thème) */
 
     /* pastille repliée */
     #chip{position:fixed;left:20px;top:20px;z-index:4;display:flex;align-items:center;gap:10px;height:52px;padding:0 16px 0 8px;
-      background:var(--paper);border-radius:26px;color:var(--ink);font:600 15px system-ui;cursor:pointer;
+      background:var(--paper);border-radius:calc(26px * var(--round));color:var(--ink);font:600 15px system-ui;cursor:pointer;
       box-shadow:0 1px 0 rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.35);transition:transform .18s ease}
     #chip:hover{transform:translateY(-1px)}
-    #chip .ic{width:36px;height:36px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center}
+    #chip .ic{width:36px;height:36px;border-radius:calc(50% * min(1, var(--round)));background:var(--ink);color:var(--paper);display:grid;place-items:center}
     #chip .ic svg{width:20px;height:20px}
     #chip .sw{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.25)}
     #chip kbd{font:600 11px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 6px;margin-left:4px}
 
     /* palette dépliée */
-    #menu{position:fixed;left:20px;top:84px;z-index:5;width:340px;padding:16px;border-radius:20px;background:var(--paper);color:var(--ink);
+    #menu{position:fixed;left:20px;top:84px;z-index:5;width:340px;padding:16px;border-radius:calc(20px * var(--round));
+      max-height:calc(100vh - 104px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;scrollbar-width:thin;background:var(--paper);color:var(--ink);
       box-shadow:0 1px 0 rgba(0,0,0,.04),0 18px 50px rgba(0,0,0,.45);
       transform-origin:30px -10px;opacity:0;transform:translateY(-8px) scale(.94);pointer-events:none;
       transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.3,1.2)}
@@ -38,28 +40,72 @@
     #menu header{display:flex;align-items:center;justify-content:space-between;margin:-4px -4px 10px;padding:4px;border-radius:12px;cursor:grab;user-select:none}
     #menu header .handle{display:flex;align-items:center;gap:10px;color:var(--muted);font:600 11px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
     #menu header .handle::before{content:"";width:28px;height:6px;border-radius:3px;background:var(--line);transition:background .12s,width .12s}
-    #menu header.hover{background:#efeadf;cursor:grabbing}
+    #menu header.hover{background:var(--soft);cursor:grabbing}
     #menu header.hover .handle::before{background:var(--ink);width:36px}
     #menu header + section{border-top:0;padding-top:0}
     #menu h2{margin:0 0 10px;color:var(--muted);font:600 11px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;
       display:flex;justify-content:space-between;align-items:center}
     #menu .group{display:flex;gap:6px}
-    #menu button{flex:1;height:58px;border:0;border-radius:12px;background:transparent;color:var(--ink);cursor:pointer;
+    #menu button{flex:1;height:58px;border:0;border-radius:calc(12px * var(--round));background:transparent;color:var(--ink);cursor:pointer;
       display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:500 11px system-ui;
       transition:background .12s,transform .12s,box-shadow .12s}
     #menu button svg{width:22px;height:22px}
-    #menu button:hover,#menu button.hover{background:#efeadf;transform:scale(1.05)}
+    #menu button:hover,#menu button.hover{background:var(--soft);transform:scale(1.05)}
     #menu button.on{background:var(--ink);color:var(--paper)}
     #menu button[data-kind=color]{flex:0 0 34px;height:34px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.18)}
     #menu button[data-kind=color].on{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
     #menu button[data-kind=size]{height:46px}
     #menu button[data-kind=size] i{display:block;border-radius:50%;background:currentColor}
-    #menu button[data-kind=wire]{flex:1.4;height:46px;flex-direction:row;font-size:13px;font-weight:600;background:#efeadf}
+    #menu button[data-kind=wire]{flex:1.4;height:46px;flex-direction:row;font-size:13px;font-weight:600;background:var(--soft)}
     #menu h2 span{text-transform:none;letter-spacing:0;font:500 11px system-ui;color:var(--muted)}
-    #menu .actions button{height:44px;flex-direction:row;gap:8px;font-size:13px;font-weight:600;background:#efeadf}
+    #menu .actions button{height:44px;flex-direction:row;gap:8px;font-size:13px;font-weight:600;background:var(--soft)}
     #menu .actions button.danger{background:#e5484d;color:#fff}
-    #menu button[data-kind=close]{flex:0 0 28px;height:28px;border-radius:50%;background:#efeadf}
+    #menu button[data-kind=close]{flex:0 0 28px;height:28px;border-radius:50%;background:var(--soft)}
     #menu button[data-kind=close] svg{width:14px;height:14px}
+
+    /* onglets et atelier (studio.js) */
+    #menu section[hidden]{display:none}
+    #menu .tabs{display:flex;gap:4px;margin:0 0 12px;padding:4px;border-radius:calc(12px * var(--round));background:var(--soft)}
+    #menu .tabs button{height:34px;font:600 12px system-ui;border-radius:calc(9px * var(--round))}
+    #menu .tabs button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.18),inset 0 -2px 0 var(--accent)}
+    #menu .group.wrap{flex-wrap:wrap}
+    #menu .group.wide{flex-direction:column;gap:8px}
+    #menu button.swatch{flex:0 0 30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.35)}
+    #menu button.swatch.on{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
+    #menu button:disabled{opacity:.35;cursor:default}
+    #menu .mats button{flex:0 0 calc(25% - 5px);height:72px}
+    #menu .mats .tile{width:40px;height:32px;border-radius:calc(7px * var(--round));box-shadow:inset 0 0 0 1px rgba(0,0,0,.2)}
+    #menu .mats button.on{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+    #menu .list button{flex:0 0 calc(25% - 5px);min-width:0;height:52px;font-size:11px}
+    #menu .list button .name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #menu .list button.on{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+    #menu .dots{display:flex;gap:3px;padding:4px 6px;border-radius:10px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}
+    #menu .dots i{width:10px;height:10px;border-radius:50%}
+    #menu .amb{width:44px;height:22px;border-radius:calc(6px * var(--round));box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}
+    #menu .decors button{height:62px;min-width:0;font-size:10px}
+    #menu .decors .thumb{width:44px;height:28px;border-radius:calc(6px * var(--round));background:var(--soft) center/cover;box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}
+    #menu .decors button.on,#menu .floors button.on{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+    #menu .floors button{flex:0 0 calc(25% - 5px);height:36px;font-size:12px}
+    #menu button[data-kind=tint]{height:40px;flex-direction:row;gap:8px;font-size:12px;font-weight:600;background:var(--soft)}
+    #menu button[data-kind=trole]{height:40px;flex-direction:row;gap:8px;font-size:12px;font-weight:600}
+    #menu i.dot{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.5)}
+    #menu .slider{display:grid;grid-template-columns:78px 1fr 56px;align-items:center;gap:8px;height:30px;padding:0 6px;
+      border-radius:calc(9px * var(--round));cursor:ew-resize;font:500 12px system-ui}
+    #menu .slider b{font-weight:600}
+    #menu .slider em{font-style:normal;color:var(--muted);text-align:right}
+    #menu .slider .track{position:relative;height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+    #menu .slider .track i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:4px}
+    #menu.scroll{cursor:grabbing}
+    #menu .tabs button{font-size:11px}
+    #menu .cats button{flex:0 0 auto;height:32px;padding:0 10px;font-size:12px;font-weight:600;background:var(--soft)}
+    #menu .cats button.on{background:var(--ink);color:var(--paper)}
+    #menu .objs button{flex:0 0 calc(25% - 5px);min-width:0;height:64px;font-size:10.5px;line-height:1.1;text-align:center}
+    #menu .objs button[hidden]{display:none}
+    #menu .objs button.on{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+    #menu .objs .emo{font-style:normal;font-size:24px;line-height:1}
+    #menu .deg{color:var(--muted);font-weight:500}
+    #menu .slider:hover,#menu .slider.hover{background:var(--soft)}
+    #menu .slider.hover .track{height:12px;border-radius:6px}
 
     #hint{position:fixed;z-index:6;display:none;pointer-events:none;padding:7px 11px;border-radius:10px;background:var(--paper);color:var(--ink);
       font:600 13px system-ui;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -82,6 +128,8 @@
     #dot.pinch{background:var(--accent);transform:scale(.8)}
   </style>
   <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="studio.js"></script>
+  <script src="objets.js"></script>
   <script src="sketch.js"></script>
 </head>
 <body>

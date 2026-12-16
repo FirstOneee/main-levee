@@ -3,7 +3,8 @@
 // Main qui dessine (ta main droite, ou la seule main visible) :
 //   pincer pouce + index      -> utiliser l'outil
 //   V tenu immobile (index + majeur) -> ouvrir / fermer la palette
-//   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette
+//   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette,
+//   pincer une glissière et bouger = régler, pincer le fond de la palette et tirer = faire défiler
 //   poing bien fermé 1,2 s    -> tout effacer
 // Deuxième main (navigation) :
 //   main ouverte qui bouge    -> tourner autour du dessin
@@ -12,18 +13,22 @@
 // N'importe quelle main : index + majeur tendus, glisser vite vers la gauche -> annuler, vers la droite -> rétablir
 // Téléphone (même code) : caméra frontale, téléphone posé face à toi. Au doigt : 1 doigt = tourner,
 //   2 doigts = zoomer / déplacer, tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
-// Secours clavier / souris : M palette, C effacer, Z annuler, Y rétablir, 0 recentrer, glisser = tourner, molette = zoom.
+// Secours clavier / souris : M palette, C effacer, Z annuler, Y rétablir, 0 recentrer, T thème suivant, E ambiance suivante, R tourner l'objet à poser,
+//   glisser = tourner, molette = zoom.
+// Palette, onglet Objets (maison, lit, pot de fleur… tout faits) : voir objets.js.
+// Palette, onglets Matières / Ambiance / Thème : voir studio.js (matières des blocs, décors, thèmes à créer soi-même).
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const COLORS = ['#ffffff', '#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#a78bfa', '#1f1f1f'];
 const SIZES = { S: 3, M: 8, L: 16 };
-const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme'], ['grab', 'Déplacer']];
+const DRAW_TOOLS = [['pencil', 'Crayon'], ['brush', 'Pinceau'], ['fill', 'Remplir'], ['eraser', 'Gomme'], ['grab', 'Déplacer'], ['paint', 'Matière']];
 const SHAPE_TOOLS = [['ruler', 'Règle'], ['cube', 'Cube'], ['sphere', 'Sphère'], ['cylinder', 'Cylindre']];
-const TOOLS = [...DRAW_TOOLS, ...SHAPE_TOOLS];
+const TOOLS = [...DRAW_TOOLS, ...SHAPE_TOOLS, ['place', 'Poser']];
 const FLOOR_Y = 300;
 
-const state = { tool: 'brush', color: COLORS[1], size: 'M', wire: false };
+const state = { tool: 'brush', color: COLORS[1], size: 'M', wire: false, mat: 'uni', tint: false, shine: 0.25,
+  preset: 'maison', objScale: 1, objRot: 0 };   // objet à poser : voir objets.js   // matière : voir studio.js
 
 let video, landmarker, lastT = -1;
 let hands = [];
@@ -42,7 +47,8 @@ let fistStart = 0;
 let peaceStart = 0, peaceFired = false, peaceAt = null;
 const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
 let menuOpen = false, clearArmed = 0, toolChangedAt = 0;
-let panelDrag = null;
+let panelDrag = null, sliderDrag = null, scrollDrag = null;
+let ghost = null;          // aperçu de l'objet à poser
 let hud, dot, chip, hintEl, panel, statusMsg = 'Chargement du modèle…';
 
 function setup() {
@@ -57,6 +63,7 @@ function setup() {
   hintEl = document.getElementById('hint');
   panel = document.getElementById('menu');
   chip.onclick = () => toggleMenu();
+  initStudio();
   buildMenu();
   video = createCapture({ audio: false, video: { facingMode: 'user', width: 640, height: 480 } });
   video.size(320, 240);
@@ -98,6 +105,9 @@ const ICON_PATHS = {
   redo: ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'],
   trash: ['M4 7h16M10 11v6M14 11v6', 'M6 7l1 13h10l1-13M9 7V4h6v3'],
   close: ['M6 6l12 12M18 6 6 18'],
+  paint: ['M4 4h11v6H4z', 'M15 7h3v6h-7v3', 'M10 16h2v5h-2z'],
+  plus: ['M12 5v14M5 12h14'],
+  place: ['M4 11 12 4l8 7', 'M6 10v10h12V10', 'M10 20v-6h4v6'],
 };
 const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[n].map(d => `<path d="${d}"/>`).join('')}</svg>`;
 
@@ -105,9 +115,13 @@ function buildMenu() {
   const head = document.createElement('header');
   head.innerHTML = '<span class="handle">Palette</span>';
   panel.appendChild(head);
-  const group = (title, cls = '') => {
+  const tabs = document.createElement('nav');
+  tabs.className = 'tabs';
+  panel.appendChild(tabs);
+  const group = (title, cls = '', tab = 'outils') => {
     const s = document.createElement('section');
-    s.innerHTML = `<h2>${title}</h2>`;
+    s.dataset.tab = tab;
+    s.innerHTML = title ? `<h2>${title}</h2>` : '';
     const g = document.createElement('div');
     g.className = 'group ' + cls;
     s.appendChild(g);
@@ -125,6 +139,7 @@ function buildMenu() {
     return b;
   };
   btn(head, 'close', '', icon('close'));
+  TABS.forEach(([v, l]) => btn(tabs, 'tab', v, l));
   let g = group('Dessin');
   DRAW_TOOLS.forEach(([v, l]) => btn(g, 'tool', v, icon(v) + l));
   g = group('Formes');
@@ -138,6 +153,7 @@ function buildMenu() {
   btn(g, 'undo', '', icon('undo') + 'Annuler');
   btn(g, 'redo', '', icon('redo') + 'Rétablir');
   btn(g, 'clear', '', icon('trash') + 'Vider');
+  buildStudio(group, btn);
 
   // déplacer la palette à la souris (la main : pincer la barre du haut)
   head.addEventListener('mousedown', e => {
@@ -167,9 +183,11 @@ function refreshMenu() {
     if (kind === 'wire') b.textContent = state.wire ? 'Fil de fer' : 'Plein';
     if (kind === 'clear') { b.innerHTML = icon('trash') + (clearArmed ? 'Sûr ?' : 'Vider'); b.classList.toggle('danger', !!clearArmed); }
   });
-  const tool = TOOLS.find(t => t[0] === state.tool)[1];
+  refreshStudio();
+  const tool = state.tool === 'place' ? OBJ[state.preset].ico + ' ' + OBJ[state.preset].name : TOOLS.find(t => t[0] === state.tool)[1];
+  const sw = state.mat === 'uni' ? state.color : `url(${matThumb(state.mat, state.tint ? state.color : null)}) center/cover`;
   chip.innerHTML = `<span class="ic">${icon(state.tool)}</span>${tool}` +
-    `<span class="sw" style="background:${state.color}"></span>${state.size}<kbd>V</kbd>`;
+    `<span class="sw" style="background:${sw}"></span>${state.size}<kbd>V</kbd>`;
 }
 
 function toggleMenu(open = !menuOpen) {
@@ -177,13 +195,14 @@ function toggleMenu(open = !menuOpen) {
   toolEnd();
   pinching = blocked = false;
   clearArmed = 0;
-  panelDrag = null;
+  panelDrag = sliderDrag = scrollDrag = null;
   panel.classList.toggle('open', menuOpen);
   refreshMenu();
 }
 
 function pressButton(kind, val) {
   if (kind !== 'clear') clearArmed = 0;
+  if (studioPress(kind, val)) return;              // onglets Matières, Ambiance, Thème
   if (kind === 'tool') { state.tool = val; toolChangedAt = millis(); toggleMenu(false); }   // choisir un outil referme la palette
   if (kind === 'color') state.color = val;
   if (kind === 'size') state.size = val;
@@ -203,6 +222,11 @@ function buttonAt(pt) {
   if (!pt || !menuOpen) return null;
   const el = document.elementFromPoint(pt.x, pt.y);
   return el && el.closest ? el.closest('#menu button') : null;
+}
+function inPanel(pt) {
+  if (!pt || !menuOpen) return false;
+  const el = document.elementFromPoint(pt.x, pt.y);
+  return !!(el && el.closest && el.closest('#menu'));
 }
 function gripAt(pt) {
   if (!pt || !menuOpen) return false;
@@ -298,6 +322,7 @@ function shiftItem(it, d) {
 
 function apply(h, reverse) {
   if (h.type === 'move') { shiftItem(h.objs[0], reverse ? p5.Vector.mult(h.delta, -1) : h.delta); return; }
+  if (h.type === 'mat') { Object.assign(h.objs[0], reverse ? h.from : h.to); return; }
   const add = (h.type === 'add') !== reverse;
   if (add) items.push(...h.objs);
   else items = items.filter(i => !h.objs.includes(i));
@@ -350,6 +375,7 @@ function hitTest(p) {
   const tol = 25 / zoom;
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
+    if (it.type === 'group' && hitObject(it, p, tol)) return it;
     if (it.type === 'stroke' && it.pts.some(q => p5.Vector.dist(q, p) < tol + it.w)) return it;
     if (it.type === 'fill' && it.pts.some(q => p5.Vector.dist(q, p) < tol * 2)) return it;
     if (it.type === 'line' && distToSegment(p, it.a, it.b) < tol + it.w) return it;
@@ -375,11 +401,43 @@ function eraseAt(p) {
   record({ type: 'remove', objs: [it] });
 }
 
+// outil Matière : donne la matière et la couleur en cours au dessin pincé (les traits ne prennent que la couleur)
+const matOf = o => ({ color: o.color, mat: o.mat || 'uni', tint: !!o.tint, shine: o.shine ?? null });
+function paintAt(p) {
+  const hit = hitTest(p);
+  const it = hit && hit.type === 'group' ? partAt(hit, p, 25 / zoom) : hit;   // objet : seulement la pièce visée
+  if (!it || action.done.has(it)) return;
+  action.done.add(it);
+  const from = matOf(it), to = matOf(state);
+  if (JSON.stringify(from) === JSON.stringify(to)) return;
+  Object.assign(it, to);
+  record({ type: 'mat', objs: [it], from, to });
+}
+
+// point de pose d'un objet : sa base au curseur, aimantée au sol quand on en est proche
+function placeAt(p) {
+  const q = p.copy();
+  if (q.y > FLOOR_Y - 90) q.y = FLOOR_Y;
+  return q;
+}
+
 function toolStart(p) {
-  const base = { color: state.color, w: SIZES[state.size], wire: state.wire };
+  const base = { color: state.color, w: SIZES[state.size], wire: state.wire, mat: state.mat, tint: state.tint, shine: state.shine };
   const t = state.tool;
   actionT = millis();
   if (t === 'eraser') { action = { type: 'eraser' }; eraseAt(p); return; }
+  if (t === 'place') {
+    const it = makeObject(state.preset, placeAt(p), state.objScale, state.objRot);
+    items.push(it);
+    action = { type: 'place', it, x0: p.x, ry0: it.ry };
+    return;
+  }
+  if (t === 'paint') {
+    action = { type: 'paint', done: new Set() };
+    paintAt(p);
+    if (!action.done.size) flash('Rien à peindre ici');
+    return;
+  }
   if (t === 'grab') {
     const it = hitTest(p);
     action = { type: 'grab', it, last: p.copy(), total: createVector(0, 0, 0) };
@@ -398,6 +456,11 @@ function toolStart(p) {
 function toolMove(p) {
   if (!action) return;
   if (action.type === 'eraser') eraseAt(p);
+  if (action.type === 'paint') paintAt(p);
+  if (action.type === 'place') {           // garder pincé et glisser de côté = tourner l'objet (crans de 15°)
+    const step = PI / 12;
+    action.it.ry = Math.round((action.ry0 + (p.x - action.x0) * 0.012) / step) * step;
+  }
   if (action.type === 'grab' && action.it) {
     const d = p5.Vector.sub(p, action.last);
     shiftItem(action.it, d);
@@ -417,7 +480,8 @@ function toolEnd() {
   if (!action) return;
   const a = action;
   action = null;
-  if (a.type === 'eraser') return;
+  if (a.type === 'eraser' || a.type === 'paint') return;
+  if (a.type === 'place') { record({ type: 'add', objs: [a.it] }); return; }
   if (a.type === 'grab') {
     if (a.it && a.total.mag() > 2) record({ type: 'move', objs: [a.it], delta: a.total });
     return;
@@ -437,6 +501,7 @@ function updateGestures() {
     cur3d = screenPt = palmPrev = navGrab = twoHand = null;
     swipes = [null, null];
     if (panelDrag && !panelDrag.mouse) panelDrag = null;
+    sliderDrag = scrollDrag = null;
     pinching = blocked = peaceFired = navPinch = false;
     fistStart = peaceStart = 0;
     return 'aucune main';
@@ -539,26 +604,34 @@ function updateGestures() {
   // pincement de la main qui dessine : bouton, barre de la palette ou outil
   const overBtn = buttonAt(screenPt);
   const overGrip = !overBtn && gripAt(screenPt);
+  const overSlider = !overBtn && !overGrip ? sliderAt(screenPt) : null;
   if (pinching && !was) {
     blocked = menuOpen || navPinch || !!twoHand;   // palette ouverte : pincer = cliquer, jamais dessiner
-    if (overBtn) pressButton(overBtn.dataset.kind, overBtn.dataset.val);
+    if (overBtn) { if (!overBtn.disabled) pressButton(overBtn.dataset.kind, overBtn.dataset.val); }
     else if (overGrip) {
       const r = panel.getBoundingClientRect();
       panelDrag = { dx: screenPt.x - r.left, dy: screenPt.y - r.top };
-    } else if (!blocked) toolStart(camToWorld(cur3d));
-  } else if (pinching && panelDrag && !panelDrag.mouse) movePanel(screenPt.x, screenPt.y);
+    } else if (overSlider) { sliderDrag = overSlider; sliderFrom(overSlider, screenPt.x); }   // pincer une glissière puis glisser
+    else if (inPanel(screenPt)) scrollDrag = { y0: screenPt.y, top0: panel.scrollTop };   // pincer le fond et tirer = faire défiler
+    else if (!blocked) toolStart(camToWorld(cur3d));
+  } else if (pinching && sliderDrag) sliderFrom(sliderDrag, screenPt.x);
+  else if (pinching && scrollDrag) panel.scrollTop = scrollDrag.top0 - (screenPt.y - scrollDrag.y0) * 1.5;
+  else if (pinching && panelDrag && !panelDrag.mouse) movePanel(screenPt.x, screenPt.y);
   else if (pinching && !blocked) toolMove(camToWorld(cur3d));
   else if (!pinching && was) {
     if (panelDrag && !panelDrag.mouse) panelDrag = null;
+    sliderDrag = scrollDrag = null;
     toolEnd();
   }
 
-  document.querySelectorAll('#menu button.hover').forEach(b => b.classList.remove('hover'));
+  document.querySelectorAll('#menu button.hover, #menu .slider.hover').forEach(b => b.classList.remove('hover'));
   if (overBtn) overBtn.classList.add('hover');
+  if (sliderDrag || overSlider) (sliderDrag || overSlider).classList.add('hover');
   panel.querySelector('header').classList.toggle('hover', overGrip || !!panelDrag);
+  panel.classList.toggle('scroll', !!scrollDrag);
   if (clearArmed) refreshMenu();
 
-  if (menuOpen) return panelDrag ? 'déplacement de la palette' : pinching ? 'clic' : 'palette ouverte';
+  if (menuOpen) return scrollDrag ? 'défilement' : sliderDrag ? 'réglage' : panelDrag ? 'déplacement de la palette' : pinching ? 'clic' : 'palette ouverte';
   if (twoHand) return 'zoom';
   if (navGrab) return 'déplacement';
   if (main.peace) return 'V (palette…)';
@@ -579,6 +652,8 @@ const HINTS = {
   sphere: 'Pince au centre de la sphère',
   cylinder: 'Pince au centre de la base',
   grab: 'Pince un dessin pour l\'attraper',
+  paint: 'Pince un dessin pour lui donner la matière',
+  place: 'Pince pour poser l\'objet',
 };
 function hintText() {
   if (millis() - flashT < 900) return flashText;
@@ -591,9 +666,12 @@ function hintText() {
     if (t === 'ruler') return 'Tire, relâche pour poser';
     if (SHAPES.includes(t)) return 'Garde pincé, écarte, relâche pour poser';
     if (t === 'grab') return action.it ? 'Emmène-le où tu veux, relâche pour le poser' : '';
+    if (t === 'paint') return 'Passe sur d\'autres dessins pour les peindre aussi';
+    if (t === 'place') return 'Glisse de côté pour tourner, relâche pour poser';
     return '';
   }
-  if (millis() - toolChangedAt < 4000 || t === 'fill' || t === 'grab' || SHAPES.includes(t)) return HINTS[t];
+  if (millis() - toolChangedAt < 4000 || t === 'fill' || t === 'grab' || t === 'paint' || SHAPES.includes(t)) return HINTS[t];
+  if (t === 'place') return 'Pince pour poser : ' + OBJ[state.preset].name.toLowerCase();
   return '';
 }
 
@@ -609,33 +687,42 @@ function draw() {
   pan.x = lerp(pan.x, tPan.x, 0.25);
   pan.y = lerp(pan.y, tPan.y, 0.25);
 
-  background(12);
-  ambientLight(110);
-  directionalLight(255, 255, 255, 0.3, 0.8, -0.5);
+  drawAmbiance(rotX, rotY);                        // fond, décor 360° et lumières de l'ambiance (studio.js)
 
   push();
   translate(pan.x, pan.y, 0);
   scale(zoom);
   rotateX(rotX);
   rotateY(rotY);
-  drawRoom();
+  drawFloor(FLOOR_Y, 400);
   for (const it of items) drawItem(it);
-  if (action && action.type !== 'eraser' && action.type !== 'grab') drawItem(action);
+  if (action && !['eraser', 'grab', 'paint', 'place'].includes(action.type)) drawItem(action);
+  if (action && action.type === 'place') drawObjectFrame(action.it);
 
   // ombre du curseur au sol, pour lire la profondeur
   const showCursor = cur3d && !menuOpen && !twoHand;
   if (showCursor) {
     const w = camToWorld(cur3d);
-    stroke(255, 60);
+    const ink = lum(currentAmb().bg) < 0.5 ? 255 : 0;   // ombre claire sur fond sombre, sombre sur fond clair
+    stroke(ink, 60);
     strokeWeight(1);
     line(w.x, w.y, w.z, w.x, FLOOR_Y, w.z);
     push();
     translate(w.x, FLOOR_Y, w.z);
     rotateX(HALF_PI);
     noStroke();
-    fill(255, 40);
+    fill(ink, 40);
     circle(0, 0, 30);
     pop();
+    // outil Poser : aperçu de l'objet là où il sera posé
+    if (state.tool === 'place' && !action) {
+      if (!ghost || ghost.key !== state.preset) ghost = makeObject(state.preset, w, 1, 0);
+      ghost.a = placeAt(w);
+      ghost.s = state.objScale;
+      ghost.ry = state.objRot;
+      drawObject(ghost);
+      drawObjectFrame(ghost);
+    }
   }
   pop();
 
@@ -680,6 +767,7 @@ function draw() {
 }
 
 function drawItem(it) {
+  if (it.type === 'group') { drawObject(it); return; }   // objet de la bibliothèque (objets.js)
   if (it.type === 'stroke' || it.type === 'line') {
     noFill();
     const c = color(it.color);
@@ -697,20 +785,29 @@ function drawItem(it) {
   }
 
   if (it.type === 'fill') {
+    push();
+    const n = polyNormal(it.pts), tex = it !== action && textured(it);
     if (it === action) { noFill(); stroke(it.color); strokeWeight(2); }   // pendant le tracé : le contour
-    else { noStroke(); fill(it.color); }
+    else { noStroke(); setMaterial(it); }
     beginShape();
-    for (const p of it.pts) vertex(p.x, p.y, p.z);
+    normal(n[0], n[1], n[2]);
+    for (const p of it.pts) {
+      if (tex) { const uv = planarUV(p, n); vertex(p.x, p.y, p.z, uv[0], uv[1]); }
+      else vertex(p.x, p.y, p.z);
+    }
     endShape(it === action ? undefined : CLOSE);
+    pop();
     return;
   }
 
-  if (it.wire) { noFill(); stroke(it.color); strokeWeight(1.5); }
-  else { noStroke(); fill(it.color); }
   push();
+  if (it.wire) { noFill(); stroke(it.color); strokeWeight(1.5); }
+  else { noStroke(); setMaterial(it); }           // matière : couleur unie ou texture (studio.js)
   if (it.type === 'cube') {
     translate((it.a.x + it.b.x) / 2, (it.a.y + it.b.y) / 2, (it.a.z + it.b.z) / 2);
-    box(Math.abs(it.b.x - it.a.x) || 1, Math.abs(it.b.y - it.a.y) || 1, Math.abs(it.b.z - it.a.z) || 1);
+    const w = Math.abs(it.b.x - it.a.x) || 1, h = Math.abs(it.b.y - it.a.y) || 1, d = Math.abs(it.b.z - it.a.z) || 1;
+    if (textured(it)) texturedBox(w, h, d);       // le motif garde sa taille sur les grands blocs
+    else box(w, h, d);
   } else if (it.type === 'cylinder') {
     const r = Math.max(Math.hypot(it.b.x - it.a.x, it.b.z - it.a.z), 1);
     translate(it.a.x, (it.a.y + it.b.y) / 2, it.a.z);
@@ -719,21 +816,6 @@ function drawItem(it) {
     translate(it.a.x, it.a.y, it.a.z);
     sphere(Math.max(it.r, 1), 24, 16);
   }
-  pop();
-}
-
-function drawRoom() {
-  stroke(255, 22);
-  strokeWeight(1);
-  for (let i = -400; i <= 400; i += 80) {
-    line(i, FLOOR_Y, -400, i, FLOOR_Y, 400);
-    line(-400, FLOOR_Y, i, 400, FLOOR_Y, i);
-  }
-  noFill();
-  stroke(255, 12);
-  push();
-  translate(0, FLOOR_Y - 400, 0);
-  box(800);
   pop();
 }
 
@@ -811,6 +893,9 @@ function keyPressed() {
   if (key === 'y' || key === 'Y') redo();
   if (key === 'm' || key === 'M') toggleMenu();
   if (key === '0') { tZoom = zoom0; tPan = { x: 0, y: 0 }; }
+  if (key === 't' || key === 'T') cycleStudio('theme');
+  if (key === 'e' || key === 'E') cycleStudio('amb');
+  if (key === 'r' || key === 'R') { rotateNext(); refreshMenu(); }
 }
 
 function windowResized() {
