@@ -83,7 +83,7 @@ export const SHAPES = SHAPE_TOOLS.map(t => t[0]);
 // [clé, nom, fichier, hauteur en mètres]
 export const MODELS = [['figure', 'Mannequin', 'RiggedFigure.glb', 1.75], ['chair', 'Chaise', 'ChairDamaskPurplegold.glb', 0.95],
   ['sofa', 'Canapé', 'GlamVelvetSofa.glb', 0.85], ['fox', 'Renard', 'Fox.glb', 0.6]];
-export const MODEL_ALPHA = 0.35;
+export const MODEL_ALPHA = 0.6;                 // assez opaque pour voir les textures, assez transparent pour dessiner par-dessus
 // outils qui visent un dessin existant (le téléphone le choisit au rayon du doigt)
 export const PICK_TOOLS = ['grab', 'picker', 'duplicate', 'recolor'];
 // outils qu'on peut tracer en symétrie

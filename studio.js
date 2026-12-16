@@ -256,6 +256,7 @@ const AMB_PRESETS = [
 // glissières : clé -> [libellé, min, max, pas, affichage]
 const SLIDERS = {
   'obj.scale': ['Taille', 0.25, 3, 0.05, v => '×' + v.toFixed(2).replace('.', ',')],
+  'pen.reach': ['Distance', 0.5, 6, 0.1, v => v.toFixed(1).replace('.', ',') + ' m'],   // distance d'écriture devant la caméra
   'mat.shine': ['Brillance', 0, 1, 0.05, v => Math.round(v * 100) + ' %'],
   'theme.round': ['Arrondi', 0, 1.6, 0.05, v => Math.round(v * 100) + ' %'],
   'amb.ambient': ['Lumière', 0, 255, 5, v => Math.round(v / 2.55) + ' %'],
@@ -540,6 +541,7 @@ function sliderValue(key) {
   const [obj, k] = key.split('.');
   if (obj === 'mat') return state.shine;
   if (obj === 'obj') return state.objScale;
+  if (obj === 'pen') return state.reach;
   if (obj === 'theme') return currentTheme()[k];
   return currentAmb()[k];
 }
@@ -554,6 +556,7 @@ function sliderAt(pt) {
 function sliderFrom(s, x) {
   const key = s.dataset.key, [, min, max, step] = SLIDERS[key];
   const r = s.querySelector('.track').getBoundingClientRect();
+  if (!r.width) return;                              // palette pas encore affichée
   let v = min + clamp01((x - r.left) / r.width) * (max - min);
   v = Math.round(v / step) * step;
   v = +Math.max(min, Math.min(max, v)).toFixed(3);
@@ -561,6 +564,7 @@ function sliderFrom(s, x) {
   const [obj, k] = key.split('.');
   if (obj === 'mat') state.shine = v;
   if (obj === 'obj') state.objScale = v;
+  if (obj === 'pen') { state.reach = v; localStorage.setItem('ml-reach', v); }
   if (obj === 'theme') { editableTheme()[k] = v; applyTheme(); }
   if (obj === 'amb') editableAmb()[k] = v;
   syncStudio();

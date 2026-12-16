@@ -17,6 +17,7 @@
 // Secours clavier / souris : flèches = se déplacer, glisser = regarder, molette = avancer / reculer,
 //   M palette, C effacer, Z annuler, Y rétablir, 0 revenir au départ, T thème suivant, E ambiance suivante,
 //   R tourner l'objet à poser.
+// Banc d'essai des gestes : touche B (ou ?banc), L lumière, X effacer : taux de réussite de chaque geste.
 // Palette, onglets Objets (maison, lit, pot de fleur… tout faits : objets.js), Matières, Ambiance et Thème (studio.js).
 (() => {
   'use strict';
@@ -27,7 +28,9 @@
   const MOBILE = matchMedia('(pointer: coarse)').matches;
   const FOV = 50 * Math.PI / 180, FAR = 250;
   const START = { p: [0, 1.5, 3.2], yaw: 0, pitch: 0.12 };
-  const REACH = 1.6;                        // distance du curseur devant la caméra (mètres), ± 0,5 selon la taille de la main
+  const REACH = 1.6;                        // distance d'écriture par défaut (mètres) ; réglable : palette (Distance) ou touches + / -
+  const REACH_MIN = 0.5, REACH_MAX = 6;
+  state.reach = Math.min(REACH_MAX, Math.max(REACH_MIN, +localStorage.getItem('ml-reach') || REACH));
   const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
   const MOVE_SPEED = 7, MAX_SPEED = 3.5;    // joystick du poing : m/s par unité d'écart, vitesse max
 
@@ -169,6 +172,8 @@
     btn(g, 'redo', '', icon('redo') + 'Rétablir');
     btn(g, 'export', '', icon('export') + 'Exporter');
     btn(g, 'clear', '', icon('trash') + 'Vider');
+    g = group('Distance d\'écriture <span>près ou loin de toi • touches + / -</span>', 'wide');
+    slider(g, 'pen.reach');
     g = group('Réglages <span>à deux mains : celle-ci à plat, l\'autre déplace</span>', 'actions');
     btn(g, 'hand', '', '');
     buildStudio(group, btn);                        // onglets Objets, Matières, Ambiance, Thème
@@ -463,7 +468,8 @@
 
     // curseur au point de pincement de la main qui dessine ; profondeur d'après la taille de la main
     const sp = pinchScreen(main);
-    const depth = REACH - map(main.scale, 0.12, 0.32, -0.5, 0.5, true);
+    // la main qui s'approche de la webcam avance un peu le trait (± 0,5 m, proportionnel à la distance choisie)
+    const depth = state.reach * (1 - map(main.scale, 0.12, 0.32, -0.3, 0.3, true));
     // filtre « One Euro » : lisse fort quand la main va lentement (plus de tremblement), suit vite quand elle accélère
     const tNow = millis() / 1000;
     if (!cur) cur = { x: sp.x, y: sp.y, z: depth };
@@ -636,10 +642,132 @@
 
   // ---------- rendu ----------
 
+  // ---------- banc d'essai des gestes (retour de Cédric) ----------
+  // Touche B (ou ?banc dans l'adresse) : l'app demande 20 fois chaque geste dans le désordre, regarde 1 s ce
+  // qu'elle reconnaît, puis affiche le taux de réussite et les confusions. Touche L : changer la lumière notée
+  // (jour, lampe, pénombre), chaque lumière a ses propres résultats. Touche X : effacer ceux de la lumière en cours.
+  // Les résultats restent dans le navigateur (localStorage) et rapport() les écrit aussi dans la console.
+  // Pendant le banc, les gestes ne déclenchent rien (le poing n'efface pas le dessin).
+  const BANC_GESTES = ['pincement', 'V', 'poing'], BANC_N = 20, LUMIERES = ['jour', 'lampe', 'pénombre'];
+  const BANC_PREP = 1600, BANC_MESURE = 1000, BANC_RETOUR = 600;   // ms : se mettre en place, mesurer, afficher le résultat
+  const essaisParLumiere = JSON.parse(localStorage.getItem('ml-banc') || '{}');
+  let lumiere = LUMIERES[0];
+  let essais = essaisParLumiere[lumiere] ??= {};    // essais['pincement'] = { ok, total, confusions }
+  let banc = null, bancEl = null;
+
+  // code fourni par Cédric, branché tel quel sur la détection
+  function noterEssai(attendu, reconnu) {
+    const e = essais[attendu] ??= { ok: 0, total: 0, confusions: {} };
+    e.total++;
+    if (reconnu === attendu) e.ok++;
+    else e.confusions[reconnu] = (e.confusions[reconnu] || 0) + 1;
+    localStorage.setItem('ml-banc', JSON.stringify(essaisParLumiere));
+  }
+  function rapport() {
+    const lignes = [];
+    for (const [g, e] of Object.entries(essais)) {
+      const pires = Object.entries(e.confusions).sort((a, b) => b[1] - a[1]).slice(0, 2)
+        .map(([r, n]) => `${r} ×${n}`).join(', ');
+      lignes.push(`${g} : ${Math.round(100 * e.ok / e.total)} % (${e.ok}/${e.total})`
+        + (pires ? ` · confondu avec ${pires}` : ''));
+    }
+    console.log(`Lumière : ${lumiere}\n` + (lignes.join('\n') || 'aucun essai'));
+    return lignes;
+  }
+
+  // ce que l'app comprend d'une main, avec les mêmes règles que pour dessiner (voir updateGestures)
+  function reconnaitre() {
+    if (!hands.length) return 'aucune main';
+    if (hands.length > 1) return 'deux mains';
+    const c = classify(hands[0]);
+    if (c.fist) return 'poing';
+    if (c.peace) return 'V';
+    if (c.pinch < 0.3) return 'pincement';
+    if (c.palm) return 'main ouverte';
+    return 'autre';
+  }
+
+  function bancDemarrer() {
+    const ordre = BANC_GESTES.flatMap(g => Array(BANC_N).fill(g));
+    for (let i = ordre.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ordre[i], ordre[j]] = [ordre[j], ordre[i]]; }
+    if (ML.action) ML.end();
+    if (menuOpen) toggleMenu(false);
+    pinching = false; fistStart = 0; cur = null; screenPt = null; joy = null; look = null;
+    banc = { ordre, i: 0, phase: 'prep', t: millis(), vus: {}, dernier: '' };
+  }
+
+  function bancArreter() { banc = null; bancAfficher(); }
+
+  function bancUpdate() {
+    const now = millis(), r = reconnaitre();
+    if (banc.phase === 'prep' && now - banc.t > BANC_PREP) { banc.phase = 'mesure'; banc.t = now; banc.vus = {}; }
+    else if (banc.phase === 'mesure') {
+      banc.vus[r] = (banc.vus[r] || 0) + 1;
+      if (now - banc.t > BANC_MESURE) {
+        // geste reconnu = celui vu le plus souvent pendant la seconde de mesure
+        const reconnu = Object.entries(banc.vus).sort((a, b) => b[1] - a[1])[0][0];
+        noterEssai(banc.ordre[banc.i], reconnu);
+        banc.dernier = reconnu; banc.phase = 'retour'; banc.t = now;
+      }
+    } else if (banc.phase === 'retour' && now - banc.t > BANC_RETOUR) {
+      banc.i++;
+      if (banc.i >= banc.ordre.length) { banc = null; rapport(); }
+      else { banc.phase = 'prep'; banc.t = now; }
+    }
+    bancAfficher(r);
+    return 'banc d\'essai';
+  }
+
+  function bancAfficher(live = '') {
+    if (!bancEl) {
+      bancEl = document.createElement('div');
+      bancEl.id = 'banc';
+      bancEl.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;min-width:420px;max-width:90vw;' +
+        'padding:28px 32px;border-radius:24px;background:var(--paper,#fbf9f4);color:var(--ink,#151515);font:15px/1.5 system-ui,sans-serif;' +
+        'box-shadow:0 20px 60px rgba(0,0,0,.35);text-align:center;pointer-events:none';
+      document.body.appendChild(bancEl);
+    }
+    const tete = `<div style="font:600 12px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent,#1d3cff)">Banc d'essai • lumière : ${lumiere}</div>`;
+    if (banc) {
+      const attendu = banc.ordre[banc.i], n = banc.ordre.length;
+      const etat = banc.phase === 'prep' ? 'prépare-toi…' : banc.phase === 'mesure' ? 'on mesure, ne bouge pas' :
+        banc.dernier === attendu ? `reconnu : ${banc.dernier} ✓` : `reconnu : ${banc.dernier} ✗`;
+      const k = banc.phase === 'prep' ? (millis() - banc.t) / BANC_PREP : banc.phase === 'mesure' ? (millis() - banc.t) / BANC_MESURE : 1;
+      bancEl.innerHTML = tete +
+        `<div style="margin:14px 0 4px;color:#7a7468">Fais avec une seule main :</div>` +
+        `<div style="font:700 56px/1.1 system-ui,sans-serif">${attendu}</div>` +
+        `<div style="margin:10px 0;height:6px;border-radius:3px;background:#e6e0d3"><div style="height:6px;border-radius:3px;width:${Math.min(100, k * 100)}%;background:${banc.phase === 'mesure' ? 'var(--accent,#1d3cff)' : '#b9b2a4'}"></div></div>` +
+        `<div style="font-weight:600">${etat}</div>` +
+        `<div style="margin-top:6px;color:#7a7468">vu maintenant : ${live} • essai ${banc.i + 1} / ${n} • B pour arrêter</div>`;
+      bancEl.style.display = 'block';
+      return;
+    }
+    const lignes = Object.keys(essais).length ? rapport() : [];
+    if (!lignes.length && !bancEl.dataset.ouvert) { bancEl.style.display = 'none'; return; }
+    bancEl.innerHTML = tete +
+      `<div style="margin:14px 0;text-align:left;font:15px/1.8 ui-monospace,monospace">${lignes.join('<br>') || 'aucun essai pour cette lumière'}</div>` +
+      `<div style="color:#7a7468">B relancer • L changer de lumière • X effacer cette lumière • Échap fermer</div>`;
+    bancEl.style.display = 'block';
+  }
+
+  function bancTouche(k) {
+    if (k === 'b' || k === 'B') { if (banc) bancArreter(); else bancDemarrer(); return true; }
+    if (!bancEl || bancEl.style.display === 'none') return false;
+    if (k === 'l' || k === 'L') {
+      lumiere = LUMIERES[(LUMIERES.indexOf(lumiere) + 1) % LUMIERES.length];
+      essais = essaisParLumiere[lumiere] ??= {};
+      bancEl.dataset.ouvert = '1'; bancAfficher(); return true;
+    }
+    if (k === 'x' || k === 'X') { if (banc) return true; for (const g of Object.keys(essais)) delete essais[g]; localStorage.setItem('ml-banc', JSON.stringify(essaisParLumiere)); bancEl.dataset.ouvert = '1'; bancAfficher(); return true; }
+    if (k === 'Escape') { if (banc) bancArreter(); bancEl.dataset.ouvert = ''; bancEl.style.display = 'none'; return true; }
+    return false;
+  }
+
   function draw() {
     const dt = Math.min(deltaTime, 100) / 1000;
     detectHands();
-    const gesture = landmarker || testHands ? updateGestures(dt) : '';
+    if (/[?&]banc/.test(location.search) && !banc && !bancEl && (landmarker || testHands)) bancDemarrer();
+    const gesture = banc ? bancUpdate() : landmarker || testHands ? updateGestures(dt) : '';
     keyMove(dt);
 
     camP = V.lerp(camP, tCamP, 0.25);
@@ -818,6 +946,7 @@
   }
 
   function keyPressed() {
+    if (bancTouche(key)) return false;
     if (key === 'c' || key === 'C') ML.clearAll();
     if (key === 'z' || key === 'Z') ML.undo();
     if (key === 'y' || key === 'Y') ML.redo();
@@ -826,7 +955,15 @@
     if (key === 't' || key === 'T') cycleStudio('theme');
     if (key === 'e' || key === 'E') cycleStudio('amb');
     if (key === 'r' || key === 'R') { rotateNext(); refreshMenu(); }
+    if (key === '+' || key === '=' || key === '-') setReach(state.reach + (key === '-' ? -0.25 : 0.25));
     if ([UP_ARROW, DOWN_ARROW, LEFT_ARROW, RIGHT_ARROW].includes(keyCode)) return false;
+  }
+
+  function setReach(v) {
+    state.reach = +Math.min(REACH_MAX, Math.max(REACH_MIN, v)).toFixed(2);
+    localStorage.setItem('ml-reach', state.reach);
+    ML.flash(`Distance d'écriture : ${state.reach.toFixed(1).replace('.', ',')} m`);
+    syncStudio();
   }
 
   function windowResized() {
@@ -834,6 +971,7 @@
   }
 
   Object.assign(window, { setup, draw, mouseDragged, mouseWheel, keyPressed, windowResized });
+  Object.assign(window, { noterEssai, rapport });   // banc d'essai : rapport() dans la console
   // tests automatiques (?test) : on injecte des mains simulées (et leurs étiquettes MediaPipe)
   if (/[?&]test/.test(location.search)) {
     window.__desk = {
@@ -842,6 +980,7 @@
       pressButton, toggleMenu, get cur() { return cur; }, setCur: c => { cur = c; },
       startTool, moveTool, end: () => { ML.end(); endCustom(); }, surface: p => surfaceUnder(p),
       get cam() { return { p: tCamP.slice(), yaw: tYaw, pitch: tPitch }; },
+      get banc() { return banc; }, bancTouche, get essais() { return essaisParLumiere; },
     };
   }
 })();

@@ -1,6 +1,6 @@
 # Main Levée • dessiner l'espace à la main
 
-Une application de dessin en 3D qu'on pilote avec ses mains, sans souris ni clavier. La caméra repère tes mains (MediaPipe) et des gestes simples permettent de dessiner, choisir ses outils, tourner autour du dessin et zoomer. Elle marche sur ordinateur (webcam), sur téléphone (caméra frontale) et sur casque VR (WebXR).
+Une application de dessin en 3D qu'on pilote avec ses mains, sans souris ni clavier. La caméra repère tes mains (MediaPipe) et des gestes simples permettent de dessiner, choisir ses outils, tourner autour du dessin et zoomer. Elle marche sur ordinateur (webcam), sur téléphone (caméra arrière) et sur casque VR (WebXR).
 
 Le détail du projet, des gestes et des outils est dans [BRIEF.md](BRIEF.md).
 
@@ -40,9 +40,11 @@ npm install
 - **Pincer pouce + index** : dessiner avec l'outil choisi.
 - **V (index + majeur) tenu immobile** : ouvrir la palette (sur casque : tourner la paume gauche vers soi).
 - **Index + majeur tendus, glisser vite vers la gauche** : annuler. **Vers la droite** : rétablir.
-- **Main gauche (ordi), poing fermé qui bouge** : se déplacer dans l'espace, comme un joystick. **Main ouverte qui bouge** : tourner la tête. La main droite dessine (inversable dans la palette, Réglages).
-- **Deux mains pincées** : écarter pour avancer, rapprocher pour reculer.
 - **Poing fermé 1,2 s** : tout effacer.
+- **Distance d'écriture (ordinateur)** : palette, onglet Outils, glissière « Distance » (de 0,5 à 6 m), ou touches **+** / **-**. Casque : Réglages, « Portée » (jusqu'à 1,5 m devant la main).
+- **Casque** : V tenu immobile = le menu s'ouvre devant soi ; un petit menu ouvert reste affiché jusqu'à ce qu'on choisisse quelque chose.
+- **Casque, poser le menu** : pincer la poignée sous la barre (avec n'importe quelle main) et lâcher où on veut, au-dessus de soi ou sur le côté. « Me suit » : il garde sa place par rapport à soi quand on marche ou tourne. « Fixé ici » : il reste dans la pièce. « Au poignet » le remet sur la main. Un V tenu le ramène devant soi s'il est hors de vue.
+- **Se déplacer (ordinateur), il faut deux mains** : la main qui dessine se pose à plat, l'autre bouge. **Poing fermé** : se déplacer, comme un joystick. **Main ouverte** : tourner la tête. Avec une seule main, la caméra ne bouge jamais. La main qui dessine est la droite par défaut (inversable dans la palette, Réglages).
 
 ## Organisation du code
 
@@ -54,7 +56,37 @@ npm install
 | `vr.html` + `vr.js` + `core3d.js` | Version casque, restée en three.js + WebXR (`core3d.js` est son moteur) |
 | `modeles/` | Modèles de référence : `.obj` (silhouettes, ordinateur et téléphone) et `.glb` (casque) |
 
-La présentation du projet (slides) et la doc « Comment ça marche » sont dans Figma, fichier « dessin », pages « Présentation V6 » et « Doc • Comment ça marche ».
+La présentation du projet, la charte graphique et la doc « Comment ça marche » sont dans Figma, fichier « dessin », pages « Présentation », « Charte graphique » et « Doc • Comment ça marche ».
+
+## Mesurer la fiabilité des gestes
+
+Version ordinateur : touche **B** (ou `?banc` à la fin du lien). L'app demande 20 fois chaque geste (pincement, V, poing) dans le désordre, regarde pendant une seconde ce qu'elle reconnaît, puis affiche le taux de réussite et les gestes confondus. Pendant le banc, les gestes ne déclenchent rien.
+
+- **L** : changer la lumière notée (jour, lampe, pénombre). Chaque lumière garde ses propres résultats.
+- **X** : effacer les résultats de la lumière en cours. **Échap** : fermer.
+- Les résultats restent dans le navigateur. `rapport()` dans la console les affiche aussi.
+
+Résultats mesurés :
+
+| Lumière | Pincement | V | Poing |
+|---|---|---|---|
+| Jour | à mesurer | à mesurer | à mesurer |
+| Lampe | à mesurer | à mesurer | à mesurer |
+| Pénombre | à mesurer | à mesurer | à mesurer |
+
+## Équipe
+
+| Membre | Part du travail |
+|---|---|
+| Kilian Ravet | [à compléter] |
+| Jean-José [nom] | [à compléter] |
+| Swann [nom] | [à compléter] |
+
+## Usage de l'IA
+
+Une grande partie du code, des tests automatiques et des supports (slides, charte graphique, documentation Figma) a été écrite avec l'assistant **Claude** (Anthropic), utilisé dans **Claude Code**, à partir de nos consignes. Nous avons décidé des fonctionnalités, des gestes et de la direction graphique, testé chaque version à la main (webcam, téléphone, casque) et demandé les corrections. [À compléter : autres outils d'IA utilisés, et ce qui a été fait sans IA.]
+
+Ressources externes : détection des mains MediaPipe (Google), bibliothèques p5.js et three.js, décors 360° Poly Haven (CC0, voir `decors/CREDITS.md`).
 
 ## Participer
 

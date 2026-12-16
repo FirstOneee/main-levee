@@ -63,7 +63,7 @@ const applyEnv = () => { env.visible = !inAR && settings.grid; applyDecor(); };
 // décor 360° posé au sol (GroundedSkybox) : le sol de la photo est sous nos pieds, pas à l'infini
 let sky = null, skyKey = 'none';
 async function applyDecor() {
-  const key = inAR ? 'none' : settings.decor;
+  const key = settings.decor;                       // aussi en passthrough : un décor couleur peut remplacer la pièce
   if (key === skyKey) return;
   skyKey = key;
   if (sky) { scene.remove(sky); sky.geometry.dispose(); sky.material.dispose(); sky = null; }
@@ -144,8 +144,15 @@ function updateInput(inp) {
     wr.getWorldPosition(inp.wrist);
     inp.tip.copy(_a);
     const d = _a.distanceTo(_b);
+    // poing : les 4 doigts repliés et le bout de l'index rentré près de la base du majeur (un pincement garde l'index sorti)
+    const curled = n => { const t = j[n + '-finger-tip'], m = j[n + '-finger-phalanx-intermediate'];
+      return !!(t && m) && t.getWorldPosition(_p).distanceTo(inp.wrist) < m.getWorldPosition(_i).distanceTo(inp.wrist); };
+    const knuckle = j['middle-finger-metacarpal'] || j['middle-finger-phalanx-proximal'];
+    inp.fist = ['index', 'middle', 'ring', 'pinky'].every(curled) && !!knuckle && _a.distanceTo(knuckle.getWorldPosition(_p)) < 0.06;
+    if (inp.fist) { inp.pressed = false; inp.relN = 0; }
     // hystérésis + relâcher confirmé sur 3 images : un trait ne se coupe plus sur un tremblement du suivi
-    if (!inp.pressed && d < 0.018) { inp.pressed = true; inp.relN = 0; }
+    if (inp.fist) { /* poing : pas de trait */ }
+    else if (!inp.pressed && d < 0.018) { inp.pressed = true; inp.relN = 0; }
     else if (inp.pressed && d > 0.032) { if (++inp.relN >= 3) inp.pressed = false; }
     else inp.relN = 0;
     // deux doigts : index + majeur tendus, annulaire et auriculaire repliés, pouce écarté
@@ -220,12 +227,13 @@ const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], 
 const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube', settings: 'gear' };
 const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages' };
 const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun', 'menuScale', 'reach']);
-const R_MIN = 0.001, R_MAX = 0.025;                     // taille du trait : rayon de 1 à 25 mm
+const R_MIN = 0.001, R_MAX = 0.025;
+const REACH_MAX = 1.5;                                  // portée : on peut écrire jusqu'à 1,5 m devant la main
 
 // canvas en pixels (2x la maquette) : le menu en haut, la barre en bas, au plus près du poignet
 const CW = 720, CH = 1100, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
-const DOCK_H = 136, DOCK_Y = CH - DOCK_H - 6, GAP = 20;
-let tab = null, BUTTONS = [], PANEL = null, DOCK = null, spage = 'general';
+const DOCK_H = 136, ROW_H = 48, DOCK_Y = CH - DOCK_H - ROW_H - 18, ROW_Y = DOCK_Y + DOCK_H + 12, GAP = 20;
+let tab = null, BUTTONS = [], PANEL = null, DOCK = null, ROW = null, spage = 'general';
 
 // couleur courante en teinte / saturation / luminosité (pour le carré et la barre de teinte)
 function hexToHsv(hex) {
@@ -255,6 +263,13 @@ function layout() {
   BUTTONS.push({ kind: 'undo', x, y: ty, w: 84, h: th }); x += 92;
   BUTTONS.push({ kind: 'redo', x, y: ty, w: 84, h: th }); x += 84;
   DOCK = { x: MX, y: DOCK_Y, w: x + 12 - MX, h: DOCK_H, sepX };
+  // sous la barre : la poignée (pincer pour emmener la palette où on veut) ; une fois posée : « Me suit / Fixé ici » et « Au poignet »
+  ROW = { x: MX, y: ROW_Y, w: PW, h: ROW_H };
+  BUTTONS.push({ kind: 'grip', x: CW / 2 - 110, y: ROW_Y, w: 220, h: ROW_H });
+  if (placed()) {
+    BUTTONS.push({ kind: 'follow', x: MX, y: ROW_Y, w: 220, h: ROW_H });
+    BUTTONS.push({ kind: 'home', x: CW - MX - 220, y: ROW_Y, w: 220, h: ROW_H });
+  }
   PANEL = null;
   if (!tab) return;
 
@@ -380,6 +395,12 @@ scene.add(menu);
 
 let hover = null, lastPoke = 0, clearArmed = 0, quitArmed = 0, menuOpen = false, openT = 0;
 let pinned = false, drag = null, handMode = false;
+let autoPin = false;          // menu resté sur place tout seul (paume retournée, ou ouvert d'un V) : se ferme après un choix
+let gripHot = false;          // un doigt est sur la poignée
+let follow = localStorage.getItem('ml-vr-suivi') !== '0';   // palette posée : elle te suit (au-dessus de toi, sur le côté...) ou reste fixée dans la pièce
+const placed = () => pinned && !autoPin;                    // palette posée exprès par l'utilisateur
+const body = { off: new THREE.Vector3(), yaw: 0, turning: false };
+const UP = new THREE.Vector3(0, 1, 0);
 
 // vignettes des décors (chargées une fois, puis le menu se redessine)
 const thumbs = {};
@@ -415,7 +436,7 @@ function sliderValue(kind) {
   if (kind === 'ambient') return settings.ambient;
   if (kind === 'sun') return settings.sun / 360;
   if (kind === 'menuScale') return (settings.menuScale - 0.7) / 0.8;
-  if (kind === 'reach') return settings.reach / 0.3;
+  if (kind === 'reach') return Math.sqrt(settings.reach / REACH_MAX);
   if (kind === 'alpha') return state.opacity;
   return (radius() - R_MIN) / (R_MAX - R_MIN);
 }
@@ -450,7 +471,7 @@ function drawMenu() {
     g.translate(0, (1 - e) * 20);
     rr(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 44, UI.white, UI.line);
     for (const b of BUTTONS) {
-      if (b.kind === 'tab' || b.kind === 'undo' || b.kind === 'redo') continue;
+      if (b.kind === 'tab' || b.kind === 'undo' || b.kind === 'redo' || b.y >= ROW_Y) continue;
       const isHover = hover === b, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
       if (b.kind === 'header') {
         const active = isHover || drag;
@@ -564,6 +585,20 @@ function drawMenu() {
     g.restore();
   }
 
+  // poignée sous la barre (comme une fenêtre qu'on attrape) + réglages de la palette posée
+  for (const b of BUTTONS) {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    if (b.kind === 'grip') {
+      const hot = drag || gripHot;
+      rr(cx - (hot ? 90 : 70), cy - (hot ? 9 : 7), hot ? 180 : 140, hot ? 18 : 14, 9, hot ? UI.blue : 'rgba(255,255,255,0.92)', hot ? null : UI.line);
+    } else if (b.kind === 'follow' || b.kind === 'home') {
+      const on = b.kind === 'follow' && follow;
+      rr(b.x, b.y, b.w, b.h, 24, on ? UI.sel : hover === b ? UI.hover : UI.white, on ? UI.blue : UI.line, 2);
+      const text = b.kind === 'home' ? 'Au poignet' : follow ? 'Me suit' : 'Fixé ici';
+      txt(text, cx, cy + 1, '600 22px system-ui', on ? UI.blue : UI.ink, 'center');
+    }
+  }
+
   // barre : toujours là quand la palette est visible
   rr(DOCK.x, DOCK.y, DOCK.w, DOCK.h, 44, UI.white, UI.line);
   g.fillStyle = UI.line; g.fillRect(DOCK.sepX, DOCK.y + 32, 2, DOCK.h - 64);
@@ -591,7 +626,7 @@ function menuHit(p) {
   const px = (l.x + MENU_W / 2) / MENU_W * CW, py = (MENU_H / 2 - l.y) / MENU_H * CH;
   const inside = r => r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
   const at = BUTTONS.find(inside) || null;
-  const near = (inside(PANEL) || inside(DOCK)) && Math.abs(l.z) < 0.06;
+  const near = (inside(PANEL) || inside(DOCK) || inside(ROW)) && Math.abs(l.z) < 0.06;
   return { near, px, py, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
 }
 
@@ -612,6 +647,42 @@ if (apercu !== null) {
   if (apercu) { setTab(apercu); setTimeout(drawMenu, 300); }
 }
 
+function afterPick() {
+  if (pinned && !autoPin) return;                    // menu posé exprès dans l'espace : il reste ouvert
+  tab = null; layout();
+  if (autoPin) { autoPin = pinned = false; if (!facing) toggleMenu(false); }
+}
+
+// V tenu immobile (index + majeur tendus, comme sur ordinateur) : ouvre la barre devant soi, à 45 cm ; un V de plus la ferme
+function openInFront() {
+  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+  menu.position.copy(head).addScaledVector(d, 0.45);
+  menu.position.y -= 0.12;
+  pinned = autoPin = true;
+  toggleMenu(true);
+}
+function updatePeace(inp) {
+  if (!inp.isHand || !inp.tracked || !inp.two || inp.pressed || (menu.visible && menuHit(inp.tip).near)) { inp.vT = 0; inp.vFired = false; return; }
+  const now = performance.now();
+  if (!inp.vT || inp.wrist.distanceTo(inp.vAt) > 0.03) { inp.vT = now; inp.vAt = (inp.vAt || new THREE.Vector3()).copy(inp.wrist); return; }
+  if (inp.vFired || now - inp.vT < 600) return;
+  inp.vFired = true;
+  if (menu.visible && autoPin) { autoPin = pinned = false; toggleMenu(false); }
+  else if (!menu.visible) openInFront();
+  else if (placed() && !inView()) { openInFront(); autoPin = false; anchorHere(); layout(); drawMenu(); flash('Palette ramenée devant toi'); }
+}
+
+// poing tenu 1,2 s : tout effacer (la jauge s'affiche dans la consigne)
+let fistT = 0;
+function updateFist(inp) {
+  if (!inp || !inp.isHand || !inp.fist || action || nav || menu.visible && menuHit(inp.tip).near) { fistT = 0; return; }
+  const now = performance.now();
+  if (!fistT) fistT = now;
+  const k = (now - fistT) / 1200;
+  if (k >= 1) { clearAll(); flash('Tout effacé • glisse 2 doigts vers la gauche pour annuler'); fistT = 0; }
+  else if (drawing.children.length) flash(`Poing tenu : effacement ${Math.round(k * 100)} %`);
+}
+
 function toggleMenu(open = !menuOpen) {
   menuOpen = open;
   if (!open) { tab = null; layout(); }
@@ -630,7 +701,7 @@ function slide(b, px, py) {
   else if (b.kind === 'ambient') setSetting('ambient', Math.round(t * 20) / 20);
   else if (b.kind === 'sun') setSetting('sun', Math.round(t * 72) * 5);
   else if (b.kind === 'menuScale') setSetting('menuScale', 0.7 + Math.round(t * 16) / 20);
-  else if (b.kind === 'reach') setSetting('reach', Math.round(t * 30) / 100);
+  else if (b.kind === 'reach') setSetting('reach', Math.round(t * t * REACH_MAX * 100) / 100);
   else state.r = R_MIN + t * (R_MAX - R_MIN);
   shownColor = state.color;
 }
@@ -651,7 +722,15 @@ function pressButton(b) {
   const { kind, val } = b;
   if (kind !== 'clear') clearArmed = 0;
   if (kind !== 'quit') quitArmed = 0;
+  if (kind === 'grip') return;                         // la poignée s'attrape, elle ne se touche pas
   if (!['undo', 'redo', 'clear', 'save', 'load', 'header', 'label', 'slot'].includes(kind)) sfx('click');
+  if (kind === 'follow') {
+    follow = !follow;
+    localStorage.setItem('ml-vr-suivi', follow ? '1' : '0');
+    if (follow) anchorHere();
+    flash(follow ? 'La palette te suit quand tu marches ou tournes' : 'Palette fixée ici, dans la pièce');
+  }
+  if (kind === 'home') { pinned = autoPin = false; layout(); if (!facing && handMode) toggleMenu(false); drawMenu(); return; }
   if (kind === 'toggle') setSetting(val, !settings[val]);
   if (kind === 'seg') { spage = val; layout(); }
   if (kind === 'bgc') setSetting('bg', val);
@@ -660,10 +739,10 @@ function pressButton(b) {
   if (kind === 'save' && confirmFirst(b, !(slots[val - 1] || {}).empty)) { saveSlot(val); refreshSlots(); }
   if (kind === 'load' && !(slots[val - 1] || {}).empty && confirmFirst(b, drawing.children.length > 0)) loadSlot(val);
   if (kind === 'header') { if (pinned && !handMode) { pinned = false; toggleMenu(false); } return; }   // manettes : toucher la poignée renvoie le menu au poignet
-  if (kind === 'tab') { setTab(tab === val ? null : val); return; }
+  if (kind === 'tab') { setTab(tab === val ? null : val); if (!tab && autoPin) afterPick(); return; }
   if (kind === 'tool') {
     setTool(val);
-    if (!pinned) { tab = null; layout(); }            // choisir un outil referme le petit menu, la barre reste
+    afterPick();                                       // choisir un outil referme le petit menu, la barre reste
   }
   if (kind === 'model') {
     // posé au sol, à 1,2 m devant soi, tourné vers soi
@@ -672,7 +751,7 @@ function pressButton(b) {
     if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
     const at = head.clone().addScaledVector(d.normalize(), 1.2);
     placeModel(val, at, 0, Math.atan2(head.x - at.x, head.z - at.z));
-    if (!pinned) { tab = null; layout(); }
+    afterPick();
   }
   if (kind === 'color') { state.color = val; Object.assign(hsv, hexToHsv(val)); shownColor = val; }
   if (kind === 'wire') state.wire = !state.wire;
@@ -704,6 +783,28 @@ function pressButton(b) {
 
 const head = new THREE.Vector3();
 let facing = false;
+
+// orientation horizontale de la tête (null si on regarde droit en haut ou en bas)
+function headYaw() {
+  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+  if (Math.hypot(d.x, d.z) < 0.2) return null;
+  return Math.atan2(-d.x, -d.z);
+}
+// retient où est la palette par rapport à soi (entre 30 et 80 cm, à portée de main)
+function anchorHere() {
+  const y = headYaw();
+  if (y !== null) body.yaw = y;
+  body.turning = false;
+  body.off.copy(menu.position).sub(head).applyAxisAngle(UP, -body.yaw);
+  const L = body.off.length();
+  if (L < 0.3) body.off.setLength(0.3);
+  if (L > 0.8) body.off.setLength(0.8);
+}
+// la palette est-elle dans le champ de vision ?
+function inView() {
+  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+  return d.angleTo(_b.copy(menu.position).sub(head)) < 0.9;
+}
 function updateMenu(left, right) {
   renderer.xr.getCamera().getWorldPosition(head);
   handMode = !!(left && left.isHand);
@@ -713,8 +814,12 @@ function updateMenu(left, right) {
   if (left) {
     const f = palmFacing(left);
     if (f !== null) {
-      if (f > 0.6 && !facing) { facing = true; if (pinned) pinned = false; toggleMenu(true); }
-      else if (f < 0.25 && facing) { facing = false; if (!pinned) toggleMenu(false); }
+      if (f > 0.6 && !facing) { facing = true; if (autoPin) pinned = autoPin = false; toggleMenu(true); }
+      else if (f < 0.25 && facing) {
+        facing = false;
+        if (tab && !pinned) pinned = autoPin = true;        // un petit menu est ouvert : il reste où il est jusqu'au choix
+        if (!pinned) toggleMenu(false);
+      }
     } else if (!menuOpen) toggleMenu(true);
   }
   menu.visible = pinned || (!!left && menuOpen);
@@ -723,17 +828,55 @@ function updateMenu(left, right) {
   // la pipette a pu changer la couleur
   if (state.color !== shownColor) { shownColor = state.color; Object.assign(hsv, hexToHsv(state.color)); drawMenu(); }
 
-  // poser le menu dans l'espace : pincer la poignée avec la main qui dessine, lâcher où on veut
-  const hit = right ? menuHit(right.tip) : { at: null, btn: null };
-  if (!drag && right && right.pressed && !wasPressed && hit.at && hit.at.kind === 'header') {
-    drag = { off: menu.position.clone().sub(right.pos) };
+  // les mains qui peuvent toucher la palette : celle qui dessine, et l'autre aussi quand la palette est posée
+  const hands = [right, pinned && left].filter(m => m && m.tracked !== false);
+  let hit = { at: null, btn: null, near: false }, who = null;
+  for (const m of hands) {
+    const h = menuHit(m.tip);
+    if (!who || (h.btn && !hit.btn) || (h.at && !hit.at)) { hit = h; who = m; }
   }
+  const onGrip = h => h.at && (h.at.kind === 'grip' || h.at.kind === 'header');
+
+  // attraper la palette : pincer la poignée (sous la barre, ou le titre du menu ouvert) avec n'importe quelle main, lâcher où on veut
+  if (!drag) {
+    for (const m of hands) {
+      if (m.pressed && !m.menuWas && onGrip(menuHit(m.tip))) {
+        drag = { inp: m, off: menu.position.clone().sub(m.pos) };
+        sfx('click');
+        drawMenu();
+        break;
+      }
+    }
+  }
+  for (const m of inputs) m.menuWas = m.pressed;
+  const hot = !drag && !!who && onGrip(hit);
+  if (hot !== gripHot) { gripHot = hot; drawMenu(); }
+
   if (drag) {
-    if (right && right.pressed) menu.position.copy(right.pos).add(drag.off);
-    else { drag = null; pinned = true; drawMenu(); }
+    if (drag.inp.pressed) menu.position.lerp(_a.copy(drag.inp.pos).add(drag.off), 0.6);
+    else {
+      drag = null;
+      pinned = true; autoPin = false;
+      if (follow) anchorHere();
+      layout();
+      sfx('click');
+      flash(follow ? 'Palette posée • elle te suit' : 'Palette fixée ici');
+      drawMenu();
+    }
+  } else if (placed() && follow) {
+    // elle te suit : même place par rapport à toi ; elle ne tourne avec toi qu'au-delà de 35° (pas de tremblement)
+    const y = headYaw();
+    if (y !== null) {
+      const d = Math.atan2(Math.sin(y - body.yaw), Math.cos(y - body.yaw));
+      if (Math.abs(d) > 0.6) body.turning = true;
+      if (body.turning) { body.yaw += d * 0.07; if (Math.abs(d) < 0.05) body.turning = false; }
+    }
+    // immobile quand une main s'en approche : on peut se pencher pour viser sans qu'elle recule
+    const close = hands.some(m => m.tip.distanceTo(menu.position) < 0.3 * menu.scale.y);
+    if (!close) menu.position.lerp(_a.copy(body.off).applyAxisAngle(UP, body.yaw).add(head), 0.12);
   } else if (!pinned && left) {
     _a.copy(left.wrist);
-    _a.y += 0.04 + MENU_H / 2 * menu.scale.y;      // la barre flotte juste au-dessus du poignet, le menu au-dessus d'elle
+    _a.y += 0.1 + MENU_H / 2 * menu.scale.y;       // la barre flotte 10 cm au-dessus du poignet (pas collée à la main)
     menu.position.lerp(_a, 0.4);
   }
   menu.lookAt(head);
@@ -744,7 +887,8 @@ function updateMenu(left, right) {
   if (armed && now - armed.t > 2500) { armed = null; drawMenu(); }
   if (PANEL && now - openT < 240) drawMenu();      // animation d'ouverture
 
-  const btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'header' ? hit.at : null));
+  let btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'header' ? hit.at : null));
+  if (btn && btn.kind === 'grip') btn = null;
   if (btn && SLIDERS.has(btn.kind)) {               // curseur : suit le doigt tant qu'il touche
     slide(btn, hit.px, hit.py);
     hover = btn;
@@ -812,7 +956,7 @@ const toDrawing = (p, out) => { drawing.updateMatrixWorld(); return drawing.worl
 // menuHand : la main du menu ; drawHand : celle qui dessine
 function updateNav(menuHand, drawHand) {
   const palmMenu = handMode && menuOpen && !pinned;                       // la main du menu tient la palette
-  const lp = !!(menuHand && menuHand.pressed && !palmMenu);
+  const lp = !!(menuHand && menuHand.pressed && !palmMenu && !drag);
   const rp = !!(drawHand && drawHand.pressed && !drag);
   const obj = rp ? held() : null;                                         // objet tenu par la main qui dessine
 
@@ -942,7 +1086,7 @@ function hintText(right) {
   const f = flashMsg();
   if (f) return f;
   if (nav) return navHint();
-  if (drag) return 'Lâche pour poser la palette';
+  if (drag) return follow ? 'Lâche : la palette restera là et te suivra' : 'Lâche : la palette restera fixée là';
   if (!settings.hints) return '';                    // consignes coupées : seuls les messages courts restent
   if (held()) return 'Emmène-le • pince l\'autre main : tourner, agrandir';
   if (!right || (tab && !pinned)) return '';
@@ -978,6 +1122,8 @@ renderer.setAnimationLoop(() => {
       inp.swipeDir = 0;
       if (!action && !nav) { if (dir < 0) undo(); else redo(); }
     }
+    for (const inp of inputs) updatePeace(inp);
+    updateFist(right);
     updateMenu(left, right);
     updateNav(left, right);
     updateTools(right);

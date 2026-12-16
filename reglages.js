@@ -27,7 +27,7 @@ export const DEFAULTS = {
   shadows: false,     // casque : ombres des dessins au sol (aussi sur le vrai sol en passthrough)
   bg: '#0c0c10',      // casque, mode VR : couleur du fond
   menuScale: 1,       // casque : taille de la palette
-  reach: 0,           // casque : portée, distance du point de tracé devant la main (0 à 0,3 m)
+  reach: 0,           // casque : portée, distance du point de tracé devant la main (0 à 1,5 m)
   decor: 'none',      // décor 360° (casque en mode VR ; téléphone : remplace l'image de la caméra)
 };
 export const BG_COLORS = [['#0c0c10', 'Nuit'], ['#2b2e36', 'Ardoise'], ['#e8e4dc', 'Papier'], ['#0f2236', 'Bleu']];
