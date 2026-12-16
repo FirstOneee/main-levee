@@ -4,7 +4,8 @@
 // Main qui dessine (droite par défaut, inversable dans la palette : Réglages) :
 //   pincer pouce + index      -> utiliser l'outil
 //   V tenu immobile (index + majeur) -> ouvrir / fermer la palette
-//   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette
+//   palette ouverte : le rond suit la main, pincer = cliquer, pincer la barre du haut = déplacer la palette,
+//                     pincer une glissière et bouger = régler, pincer le fond de la palette et tirer = faire défiler
 //   poing bien fermé 1,2 s    -> tout effacer
 // Main qui navigue (gauche par défaut) :
 //   poing fermé + bouger      -> se déplacer (comme un joystick : plus on s'éloigne du point de départ, plus on va vite ;
@@ -15,7 +16,9 @@
 // Téléphone (?ordi) : caméra frontale, téléphone posé face à toi. Au doigt : 1 doigt = regarder autour,
 //   2 doigts = avancer / reculer et se décaler, tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
 // Secours clavier / souris : flèches = se déplacer, glisser = regarder, molette = avancer / reculer,
-//   M palette, C effacer, Z annuler, Y rétablir, 0 revenir au départ.
+//   M palette, C effacer, Z annuler, Y rétablir, 0 revenir au départ, T thème suivant, E ambiance suivante,
+//   R tourner l'objet à poser.
+// Palette, onglets Objets (maison, lit, pot de fleur… tout faits : objets.js), Matières, Ambiance et Thème (studio.js).
 (() => {
   'use strict';
   const { V, state, SIZES, COLORS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, MODELS, PICK_TOOLS, iconSVG: icon } = ML;
@@ -43,7 +46,9 @@
   let peaceStart = 0, peaceFired = false, peaceAt = null;
   let pickOff = null;         // outil qui vise un dessin : décalage entre le curseur et le dessin attrapé
   let menuOpen = false, clearArmed = 0;
-  let panelDrag = null;
+  let panelDrag = null, sliderDrag = null, scrollDrag = null;
+  let custom = null;          // outils de l'ordinateur hors moteur : Matière (paint) et Poser (place)
+  let ghost = null;           // aperçu de l'objet à poser
   let hud, dot, chip, hintEl, panel, statusMsg = 'Chargement du modèle…';
 
   function setup() {
@@ -57,6 +62,8 @@
     hintEl = document.getElementById('hint');
     panel = document.getElementById('menu');
     chip.onclick = () => toggleMenu();
+    bindUI({ panel, get menuOpen() { return menuOpen; }, pressButton, refreshMenu });
+    initStudio();
     buildMenu();
     video = createCapture({ audio: false, video: { facingMode: 'user', width: 640, height: 480 } });
     video.size(320, 240);
@@ -117,9 +124,13 @@
     const head = document.createElement('header');
     head.innerHTML = '<span class="handle">Palette</span>';
     panel.appendChild(head);
-    const group = (title, cls = '') => {
+    const tabs = document.createElement('nav');
+    tabs.className = 'tabs';
+    panel.appendChild(tabs);
+    const group = (title, cls = '', tab = 'outils') => {
       const s = document.createElement('section');
-      s.innerHTML = `<h2>${title}</h2>`;
+      s.dataset.tab = tab;
+      s.innerHTML = title ? `<h2>${title}</h2>` : '';
       const g = document.createElement('div');
       g.className = 'group ' + cls;
       s.appendChild(g);
@@ -137,10 +148,12 @@
       return b;
     };
     btn(head, 'close', '', icon('close'));
+    TABS.forEach(([v, l]) => btn(tabs, 'tab', v, l));
     let g = group('Pinceaux', 'grid');
     BRUSH_TOOLS.forEach(([v, l]) => btn(g, 'tool', v, icon(v) + l));
     g = group('Outils', 'grid');
     EDIT_TOOLS.forEach(([v, l]) => btn(g, 'tool', v, icon(v) + l));
+    btn(g, 'tool', 'paint', icon('paint') + 'Matière');
     g = group('Formes', 'grid');
     SHAPE_TOOLS.forEach(([v, l]) => btn(g, 'tool', v, icon(v) + l));
     g = group('Modèles <span>transparents, dessine par-dessus</span>', 'grid');
@@ -158,6 +171,7 @@
     btn(g, 'clear', '', icon('trash') + 'Vider');
     g = group('Réglages <span>l\'autre main sert à se déplacer</span>', 'actions');
     btn(g, 'hand', '', '');
+    buildStudio(group, btn);                        // onglets Objets, Matières, Ambiance, Thème
 
     // déplacer la palette à la souris (la main : pincer la barre du haut)
     head.addEventListener('mousedown', e => {
@@ -188,22 +202,28 @@
       if (kind === 'clear') { b.innerHTML = icon('trash') + (clearArmed ? 'Sûr ?' : 'Vider'); b.classList.toggle('danger', !!clearArmed); }
       if (kind === 'hand') b.textContent = `Main qui dessine : ${drawSide === 'right' ? 'droite' : 'gauche'}`;
     });
-    chip.innerHTML = `<span class="ic">${icon(state.tool)}</span>${ML.toolLabel(state.tool)}` +
-      `<span class="sw" style="background:${state.color}"></span>${state.size}<kbd>V</kbd>`;
+    refreshStudio();
+    const label = state.tool === 'place' ? OBJ[state.preset].ico + ' ' + OBJ[state.preset].name
+      : state.tool === 'paint' ? 'Matière' : ML.toolLabel(state.tool);
+    const sw = state.mat && state.mat !== 'uni' ? `url(${matThumb(state.mat, state.tint ? state.color : null)}) center/cover` : state.color;
+    chip.innerHTML = `<span class="ic">${icon(state.tool)}</span>${label}` +
+      `<span class="sw" style="background:${sw}"></span>${state.size}<kbd>V</kbd>`;
   }
 
   function toggleMenu(open = !menuOpen) {
     menuOpen = open;
     ML.end();
+    endCustom();
     pinching = blocked = false;
     clearArmed = 0;
-    panelDrag = null;
+    panelDrag = sliderDrag = scrollDrag = null;
     panel.classList.toggle('open', menuOpen);
     refreshMenu();
   }
 
   function pressButton(kind, val) {
     if (kind !== 'clear') clearArmed = 0;
+    if (studioPress(kind, val)) return;              // onglets Objets, Matières, Ambiance, Thème (studio.js)
     if (kind === 'tool') { ML.setTool(val); toggleMenu(false); }   // choisir un outil referme la palette
     if (kind === 'model') {
       // posé au sol, 2 m devant soi, tourné vers soi
@@ -236,6 +256,11 @@
     if (!pt || !menuOpen) return null;
     const el = document.elementFromPoint(pt.x, pt.y);
     return el && el.closest ? el.closest('#menu button') : null;
+  }
+  function inPanel(pt) {
+    if (!pt || !menuOpen) return false;
+    const el = document.elementFromPoint(pt.x, pt.y);
+    return !!(el && el.closest && el.closest('#menu'));
   }
   function gripAt(pt) {
     if (!pt || !menuOpen) return false;
@@ -329,6 +354,8 @@
       cur = screenPt = pickOff = null;
       swipes[0] = null;
       if (panelDrag && !panelDrag.mouse) panelDrag = null;
+      sliderDrag = scrollDrag = null;
+      endCustom();
       pinching = blocked = peaceFired = false;
       fistStart = peaceStart = 0;
     }
@@ -420,7 +447,8 @@
     if (pinching && navPinch && !menuOpen) {
       const navPt = pinchScreen(nav), d = Math.hypot(sp.x - navPt.x, sp.y - navPt.y);
       if (!twoHand) {
-        if (ML.action) { if (millis() - ML.actionT < 400) ML.cancel(); else ML.end(); }   // trait à peine commencé : on l'oublie
+        if (ML.action) { if (millis() - ML.actionT < 400) ML.cancel(); else ML.end(); }
+        endCustom();   // trait à peine commencé : on l'oublie
         blocked = true;
         twoHand = { d0: Math.max(d, 20), p0: tCamP.slice() };
       }
@@ -443,27 +471,36 @@
     // pincement de la main qui dessine : bouton, barre de la palette ou outil
     const overBtn = buttonAt(screenPt);
     const overGrip = !overBtn && gripAt(screenPt);
+    const overSlider = !overBtn && !overGrip ? sliderAt(screenPt) : null;
     if (pinching && !was) {
       blocked = menuOpen || navPinch || !!twoHand;   // palette ouverte : pincer = cliquer, jamais dessiner
-      if (overBtn) pressButton(overBtn.dataset.kind, overBtn.dataset.val);
+      if (overBtn) { if (!overBtn.disabled) pressButton(overBtn.dataset.kind, overBtn.dataset.val); }
       else if (overGrip) {
         const r = panel.getBoundingClientRect();
         panelDrag = { dx: screenPt.x - r.left, dy: screenPt.y - r.top };
-      } else if (!blocked) startTool();
-    } else if (pinching && panelDrag && !panelDrag.mouse) movePanel(screenPt.x, screenPt.y);
+      } else if (overSlider) { sliderDrag = overSlider; sliderFrom(overSlider, screenPt.x); }   // pincer une glissière puis glisser
+      else if (inPanel(screenPt)) scrollDrag = { y0: screenPt.y, top0: panel.scrollTop };      // pincer le fond et tirer = défiler
+      else if (!blocked) startTool();
+    } else if (pinching && sliderDrag) sliderFrom(sliderDrag, screenPt.x);
+    else if (pinching && scrollDrag) panel.scrollTop = scrollDrag.top0 - (screenPt.y - scrollDrag.y0) * 1.5;
+    else if (pinching && panelDrag && !panelDrag.mouse) movePanel(screenPt.x, screenPt.y);
     else if (pinching && !blocked) moveTool();
     else if (!pinching && was) {
       if (panelDrag && !panelDrag.mouse) panelDrag = null;
+      sliderDrag = scrollDrag = null;
       ML.end();
+      endCustom();
       pickOff = null;
     }
 
-    document.querySelectorAll('#menu button.hover').forEach(b => b.classList.remove('hover'));
+    document.querySelectorAll('#menu button.hover, #menu .slider.hover').forEach(b => b.classList.remove('hover'));
     if (overBtn) overBtn.classList.add('hover');
+    if (sliderDrag || overSlider) (sliderDrag || overSlider).classList.add('hover');
+    panel.classList.toggle('scroll', !!scrollDrag);
     panel.querySelector('header').classList.toggle('hover', overGrip || !!panelDrag);
     if (clearArmed) refreshMenu();
 
-    if (menuOpen) return panelDrag ? 'déplacement de la palette' : pinching ? 'clic' : 'palette ouverte';
+    if (menuOpen) return scrollDrag ? 'défilement' : sliderDrag ? 'réglage' : panelDrag ? 'déplacement de la palette' : pinching ? 'clic' : 'palette ouverte';
     if (twoHand) return 'avancer / reculer';
     if (navState === 'move') return 'déplacement';
     if (navState === 'look') return 'regarder autour';
@@ -479,8 +516,76 @@
     const r = screenRay(cur.x, cur.y);
     return ML.pickRay(r.o, r.d, 12);
   }
+  // ----- outils de l'ordinateur : Matière (repeindre un dessin ou la pièce visée d'un objet) et Poser (objets.js) -----
+
+  const matOf = o => ({ color: o.color, mat: o.mat || 'uni', tint: !!o.tint, shine: o.shine ?? null });
+  function paintAimed() {
+    const hit = aimed();
+    if (!hit) return;
+    const o = hit.obj;
+    let target = o;
+    if (o.kind === 'object') {
+      const r = screenRay(cur.x, cur.y);
+      target = partAt(o, inObject(o, ML.toLocal(V.addS(r.o, r.d, hit.dist))), 0.03 / o.sc);   // seulement la pièce visée
+    }
+    if (!target || o.kind === 'model' || custom.done.has(target)) return;
+    custom.done.add(target);
+    const from = matOf(target), to = matOf(state);
+    if (JSON.stringify(from) === JSON.stringify(to)) return;
+    Object.assign(target, to);
+    ML.record({ type: 'set', obj: target, from, to });
+  }
+// point de pose : sous le curseur, l'objet tombe sur le sol ou sur le dessus d'un objet ou d'un bloc
+  // (un pot sur une table) ; la surface la plus haute qui reste sous la main
+  function placeAt() {
+    const p = ML.toLocal(cursorWorld());
+    p[1] = surfaceUnder(p);
+    return p;
+  }
+  function surfaceUnder(p) {
+    let top = 0;
+    for (const it of ML.items) {
+      let t = null;
+      if (it.kind === 'object') {
+        if (!it.bounds) it.bounds = objBounds(it.parts);
+        const q = inObject(it, p), { lo, hi } = it.bounds;
+        if (q[0] > lo[0] && q[0] < hi[0] && q[2] > lo[2] && q[2] < hi[2]) t = it.pos[1] + hi[1] * it.sc;
+      } else if (it.kind === 'cube' || it.kind === 'plane') {
+        if (Math.abs(p[0] - it.pos[0]) < it.size[0] / 2 && Math.abs(p[2] - it.pos[2]) < it.size[2] / 2) t = it.pos[1] + it.size[1] / 2;
+      } else if (it.kind === 'cylinder') {
+        if (Math.hypot(p[0] - it.pos[0], p[2] - it.pos[2]) < it.size[0]) t = it.pos[1] + it.size[1] / 2;
+      }
+      if (t !== null && t <= p[1] + 0.05 && t > top) top = t;
+    }
+    return top;
+  }
+  function startCustom(t) {
+    if (t === 'paint') {
+      custom = { tool: t, done: new Set() };
+      paintAimed();
+      if (!custom.done.size) ML.flash('Vise un dessin pour lui donner la matière');
+    } else {
+      const it = makeObject(state.preset, placeAt(), state.objScale, state.objRot);
+      ML.items.push(it);
+      custom = { tool: t, it, x0: cur.x, yaw0: it.yaw };
+    }
+  }
+  function moveCustom() {
+    if (!custom) return;
+    if (custom.tool === 'paint') paintAimed();
+    else {                                   // garder pincé et glisser de côté = tourner l'objet (crans de 15°)
+      const step = PI / 12;
+      custom.it.yaw = Math.round((custom.yaw0 - (cur.x - custom.x0) * 0.008) / step) * step;
+    }
+  }
+  function endCustom() {
+    if (custom && custom.tool === 'place') ML.record({ type: 'add', objs: [custom.it] });
+    custom = null;
+  }
+
   function startTool() {
     const t = state.tool;
+    if (t === 'paint' || t === 'place') { startCustom(t); return; }
     let pick = null;
     pickOff = 0;
     if (PICK_TOOLS.includes(t) || t === 'eraser') {
@@ -490,6 +595,7 @@
     ML.begin(cursorWorld(pickOff), pick);
   }
   function moveTool() {
+    if (custom) { moveCustom(); return; }
     const pick = state.tool === 'eraser' ? (aimed() || {}).obj || null : null;
     ML.move(cursorWorld(pickOff || 0), pick);
   }
@@ -501,6 +607,9 @@
     if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((millis() - fistStart) / 12))} %`;
     if (twoHand) return 'Écarte pour avancer, rapproche pour reculer';
     if (joy) return 'Déplacement : éloigne le poing pour aller plus vite';
+    if (state.tool === 'place') return custom ? 'Glisse de côté pour tourner, relâche pour poser'
+      : 'Pince pour poser : ' + OBJ[state.preset].name.toLowerCase() + ' (au sol, ou sur un meuble)';
+    if (state.tool === 'paint') return custom ? 'Passe sur d\'autres dessins pour les peindre aussi' : 'Pince un dessin pour lui donner la matière';
     return ML.toolHint();
   }
 
@@ -516,25 +625,35 @@
     yaw = lerp(yaw, tYaw, 0.25);
     pitch = lerp(pitch, tPitch, 0.25);
 
-    background(8);
+    ambBackground();                                // fond, décor 360°, sol et lumières de l'ambiance (studio.js)
     const b = camBasis();
     ML.setCamera(ML.M4.perspective(FOV, width / height, 0.01, FAR), ML.M4.invertRigid(ML.M4.basis(b.x, b.y, b.z, b.p)));
+    drawSky(camP);
     drawFloor();
     ML.render();
+    // outil Poser : aperçu de l'objet là où il sera posé
+    if (state.tool === 'place' && cur && !menuOpen && !custom && !twoHand) {
+      if (!ghost || ghost.key !== state.preset) ghost = makeObject(state.preset, [0, 0, 0], 1, 0);
+      ghost.pos = placeAt();
+      ghost.sc = 0.01 * state.objScale;
+      ghost.yaw = state.objRot;
+      drawObjectGhost(ghost);
+    }
 
     // ombre du curseur au sol, pour lire la profondeur
     const showCursor = cur && !menuOpen && !twoHand;
     if (showCursor) {
       const w = cursorWorld(ML.action && ML.action.grab ? pickOff : 0);
+      const ink = inkOnBg();                       // ombre claire sur fond sombre, sombre sur fond clair
       push();
       noLights();
-      stroke(255, 60);
+      stroke(ink, 60);
       strokeWeight(1);
       line(w[0], w[1], w[2], w[0], 0, w[2]);
       translate(w[0], 0.002, w[2]);
       rotateX(HALF_PI);
       noStroke();
-      fill(255, 40);
+      fill(ink, 40);
       circle(0, 0, 0.06);
       pop();
       ML.drawCursor(cursorWorld(), pinching);
@@ -569,6 +688,10 @@
   // on coupe donc chaque ligne au plan de la caméra avant de la tracer.
   const GRIDS = [[12, 1, 26], [40, 1, 12], [200, 10, 14]];   // demi-taille (m), pas (m), opacité
   function drawFloor() {
+    const kind = floorKind();
+    if (kind === 'aucun') return;
+    if (kind !== 'grille') { drawSolidFloor(); return; }
+    const ink = inkOnBg(), light = ink === 0;
     const f = camBasis().f, near = 0.05;
     const depth = (x, z) => (x - camP[0]) * f[0] - camP[1] * f[1] + (z - camP[2]) * f[2] - near;
     const seg = (x1, z1, x2, z2) => {
@@ -584,7 +707,7 @@
     strokeWeight(1);
     for (const [half, step, a] of GRIDS) {
       const ox = Math.round(camP[0] / step) * step, oz = Math.round(camP[2] / step) * step;
-      stroke(255, a);
+      stroke(ink, light ? a * 1.3 : a);
       beginShape(LINES);
       for (let i = -half; i <= half + 1e-6; i += step) {
         seg(ox + i, oz - half, ox + i, oz + half);
@@ -679,6 +802,9 @@
     if (key === 'y' || key === 'Y') ML.redo();
     if (key === 'm' || key === 'M') toggleMenu();
     if (key === '0') { tCamP = START.p.slice(); tYaw = START.yaw; tPitch = START.pitch; }
+    if (key === 't' || key === 'T') cycleStudio('theme');
+    if (key === 'e' || key === 'E') cycleStudio('amb');
+    if (key === 'r' || key === 'R') { rotateNext(); refreshMenu(); }
     if ([UP_ARROW, DOWN_ARROW, LEFT_ARROW, RIGHT_ARROW].includes(keyCode)) return false;
   }
 
@@ -692,6 +818,8 @@
     window.__desk = {
       setHands: (h, l) => { testHands = h; testLabels = l || null; },
       get menuOpen() { return menuOpen; },
+      pressButton, toggleMenu, get cur() { return cur; }, setCur: c => { cur = c; },
+      startTool, moveTool, end: () => { ML.end(); endCustom(); }, surface: p => surfaceUnder(p),
       get cam() { return { p: tCamP.slice(), yaw: tYaw, pitch: tPitch }; },
     };
   }

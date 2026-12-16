@@ -71,6 +71,9 @@
   };
 
   const now = () => performance.now();
+  // points d'extension (vides par défaut) : studio.js et objets.js (ordinateur) y branchent matières, lumières et objets
+  //   draw(it, U) -> true si l'élément a été dessiné ; hits(it, q, tol) -> touché ? ; lights() -> remplace setLights
+  const ext = { draw: null, hits: null, lights: null };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   // ---------- réglages et catalogues ----------
@@ -345,7 +348,8 @@
   const cm = v => (v * 100).toFixed(1).replace('.', ',');
 
   function makeShape(type) {
-    return { kind: type, pos: [0, 0, 0], size: [0.005, 0.005, 0.005], color: state.color, alpha: state.opacity, wire: state.wire };
+    return { kind: type, pos: [0, 0, 0], size: [0.005, 0.005, 0.005], color: state.color, alpha: state.opacity, wire: state.wire,
+      mat: state.mat, tint: state.tint, shine: state.shine };   // matière : ordinateur seulement (studio.js)
   }
 
   // place la forme entre le point de départ a et le point courant b (repère de la scène), renvoie le texte de mesure
@@ -474,6 +478,7 @@
 
   function setLights() {
     noLights();
+    if (ext.lights) { ext.lights(); return; }
     ambientLight(118, 120, 128);
     directionalLight(205, 205, 205, -0.35, -0.8, -0.5);
     directionalLight(60, 64, 76, 0.4, 0.5, 0.6);
@@ -487,6 +492,7 @@
   function record(h) { history.push(h); redoStack = []; }
   function addItem(it) { items.push(it); record({ type: 'add', objs: [it] }); }
   function apply(h, reverse) {
+    if (h.type === 'set') { Object.assign(h.obj, reverse ? h.from : h.to); return; }   // propriétés changées (matière…)
     if (h.type === 'move') { h.objs[0].pos = (reverse ? h.from : h.to).slice(); return; }
     const add = (h.type === 'add') !== reverse;
     if (add) h.objs.forEach(o => { if (!items.includes(o)) items.push(o); });
@@ -572,7 +578,7 @@
       case 'sphere': return V.len(q) < it.size[0] + tol;
       case 'cylinder': case 'cone': return Math.hypot(q[0], q[2]) < it.size[0] + tol && Math.abs(q[1]) < it.size[1] / 2 + tol;
       case 'model': return inBox(q, it.bmin, it.bmax, tol / it.sc);
-      default: return false;
+      default: return ext.hits ? ext.hits(it, q, tol) : false;
     }
   }
 
@@ -616,6 +622,7 @@
       const obj = pick || hitTest(pw);
       if (obj) {
         const c = { ...obj, pos: obj.pos.slice() };
+        if (obj.parts) c.parts = obj.parts.map(p => ({ ...p }));   // objet tout fait : pièces à soi
         items.push(c);
         action = { tool, grab: c, last: p, from: c.pos.slice() };
       } else { action = { tool }; flash('Rien à dupliquer ici'); }
@@ -737,7 +744,7 @@
   // ---------- rendu ----------
 
   function itemMatrix(it) {
-    if (it.kind === 'model') return M4.trs(it.pos, it.yaw, [it.sc, it.sc, it.sc]);
+    if (it.kind === 'model' || it.kind === 'object') return M4.trs(it.pos, it.yaw, [it.sc, it.sc, it.sc]);
     if (it.size) return M4.trs(it.pos, 0, it.size);
     return M4.trs(it.pos, 0, [1, 1, 1]);
   }
@@ -752,6 +759,7 @@
     push();
     applyMatrix(...itemMatrix(it));
     if (it.glow) noLights();
+    if (ext.draw && ext.draw(it, U)) { pop(); if (it.glow) setLights(); return; }
     setColor(it);
     switch (it.kind) {
       case 'stroke': case 'fill': case 'model': if (it.geom) model(it.geom); break;
@@ -909,7 +917,7 @@
     V, Q, M4, clamp, now,
     COLORS, SIZES, state, radius, ICON_PATHS, iconSVG, drawIcon, BRUSH_STYLES, BRUSH_TOOLS, EDIT_TOOLS, DRAW_TOOLS,
     SHAPE_TOOLS, TOOL_LIST, SHAPES, MODELS, MODEL_ALPHA, PICK_TOOLS, HINTS, toolLabel,
-    rgbOf, toHex, hexToHsv, hsvToHex,
+    rgbOf, toHex, hexToHsv, hsvToHex, ext, record, addItem,
     scene, zs, toLocal, toWorld,
     get items() { return items; },
     get action() { return action; },
