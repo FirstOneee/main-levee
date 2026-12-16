@@ -96,7 +96,7 @@ onSettings(st => {
 const handFactory = new XRHandModelFactory();
 const ctrlFactory = new XRControllerModelFactory();
 const inputs = [];
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _dir = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _q = new THREE.Quaternion(), _dir = new THREE.Vector3();
 
 for (let i = 0; i < 2; i++) {
   const ctrl = renderer.xr.getController(i);
@@ -631,6 +631,16 @@ function menuHit(p) {
   return { near, px, py, at: Math.abs(l.z) < 0.05 ? at : null, btn: Math.abs(l.z) > 0.015 ? null : at };
 }
 
+// pincer n'importe où sur la palette (hors boutons qu'on touche du doigt) l'attrape ; marge de ~1 cm autour, 8 cm devant / derrière
+function menuZone(p) {
+  if (!menu.visible) return false;
+  const l = menu.worldToLocal(_c.copy(p));
+  const px = (l.x + MENU_W / 2) / MENU_W * CW, py = (MENU_H / 2 - l.y) / MENU_H * CH;
+  const top = PANEL ? PANEL.y : DOCK.y, M = 36;
+  return Math.abs(l.z) < 0.08 && px > MX - M && px < CW - MX + M && py > top - M && py < ROW_Y + ROW_H + M;
+}
+const pinchOnMenu = m => menuZone(m.base) || menuZone(m.tip);
+
 function setTab(v) {
   tab = v;
   openT = performance.now();
@@ -804,7 +814,7 @@ function updateMenu(left, right) {
   if (left) {
     const f = palmFacing(left);
     if (f !== null) {
-      if (f > 0.6 && !facing) { facing = true; if (autoPin) pinned = autoPin = false; toggleMenu(true); }
+      if (f > 0.6 && !facing && !left.pressed && !reachAdj) { facing = true; if (autoPin) pinned = autoPin = false; toggleMenu(true); }
       else if (f < 0.25 && facing) {
         facing = false;
         if (tab && !pinned) pinned = autoPin = true;        // un petit menu est ouvert : il reste où il est jusqu'au choix
@@ -813,7 +823,7 @@ function updateMenu(left, right) {
     } else if (!menuOpen) toggleMenu(true);
   }
   menu.visible = pinned || (!!left && menuOpen);
-  if (!menu.visible) return;
+  if (!menu.visible) { for (const m of inputs) m.menuWas = m.pressed; return; }
 
   // la pipette a pu changer la couleur
   if (state.color !== shownColor) { shownColor = state.color; Object.assign(hsv, hexToHsv(state.color)); drawMenu(); }
@@ -830,7 +840,7 @@ function updateMenu(left, right) {
   // attraper la palette : pincer la poignée (sous la barre, ou le titre du menu ouvert) avec n'importe quelle main, lâcher où on veut
   if (!drag) {
     for (const m of hands) {
-      if (m.pressed && !m.menuWas && onGrip(menuHit(m.tip))) {
+      if (m.pressed && !m.menuWas && (onGrip(menuHit(m.tip)) || pinchOnMenu(m))) {
         drag = { inp: m, off: menu.position.clone().sub(m.pos) };
         sfx('click');
         drawMenu();
@@ -972,7 +982,8 @@ function updateNav(menuHand, drawHand) {
   if (nav && rp) regrab(drawHand.pos);                                    // l'autre main a lâché : on reprend l'objet sans saut
   nav = null;
   showNavGuide(null);
-  updateReach(lp && !obj && !(menu.visible && menuHit(menuHand.tip).near) ? menuHand : null);
+  const lr = !!(menuHand && menuHand.pressed && !drag && !obj && !pinchOnMenu(menuHand));
+  updateReach(lr ? menuHand : null);
 }
 
 // raccourci portée : l'autre main pince et avance (plus loin) ou recule (plus près), même en plein trait
@@ -986,8 +997,8 @@ function updateReach(m) {
   f.y = 0;
   if (f.lengthSq() < 1e-4) return;
   f.normalize();
-  if (!reachAdj) { reachAdj = { r0: settings.reach || 0, p0: m.pos.clone(), f }; sfx('tick'); }
-  const d = _b.copy(m.pos).sub(reachAdj.p0).dot(reachAdj.f);           // cm gagnés vers l'avant
+  if (!reachAdj) { reachAdj = { r0: settings.reach || 0, p0: m.base.clone(), f }; sfx('tick'); }
+  const d = _b.copy(m.base).sub(reachAdj.p0).dot(reachAdj.f);           // cm gagnés vers l'avant
   settings.reach = Math.round(THREE.MathUtils.clamp(reachAdj.r0 + d * 2.5, 0, REACH_MAX) * 100) / 100;
 }
 
@@ -1059,7 +1070,7 @@ function updateTools(right) {
   const p = right.pos.clone();
 
   if (right.pressed && !wasPressed) {
-    blocked = hit.near || !!drag || !!nav;    // un pincement près de la palette ou pendant une retouche ne dessine pas
+    blocked = hit.near || pinchOnMenu(right) || !!drag || !!nav;    // un pincement sur la palette (on l'attrape) ou pendant une retouche ne dessine pas
     if (!blocked) begin(p);
   } else if (right.pressed && !blocked) {
     if (!nav) move(p, right.pressure);       // pendant la retouche, l'autre main pilote l'objet
