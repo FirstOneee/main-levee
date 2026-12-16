@@ -4,8 +4,10 @@
 // Main gauche : tourne la paume vers toi (montre l'intérieur du poignet) = une petite barre apparaît au-dessus :
 //   Couleur, Pinceaux, Outils, Formes (un seul petit menu ouvert à la fois), Annuler, Rétablir.
 //   On touche avec l'index droit ; on glisse le doigt sur les curseurs. Pincer la poignée du menu = le poser dans l'espace.
-// Navigation : main gauche pincée = attraper le dessin et le déplacer (plus vite que la main),
-//   les deux mains pincées = écarter pour agrandir, rapprocher pour réduire, tourner autour.
+// Navigation : main gauche pincée = attraper le dessin, il suit la main exactement,
+//   puis pincer aussi la droite = écarter / rapprocher pour la taille (aimant sur ×1), tourner pour pivoter.
+// Retoucher : tenir un dessin (outil Déplacer) avec la main droite et pincer la gauche = le tourner / l'agrandir.
+// Symétrie (onglet Outils) : un plan vertical devant soi, ce qu'on dessine est reflété de l'autre côté.
 // Annuler / rétablir : index + majeur tendus, glisser vite la main vers la gauche (annuler) ou la droite (rétablir),
 //   n'importe quelle main (manettes : A ou X = annuler, B ou Y = rétablir).
 // Repère 'local-floor' : tout ce qui est dessiné est fixé dans la pièce, rien ne suit la tête.
@@ -18,7 +20,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   state, drawing, zs, radius, ICON_PATHS, BRUSH_TOOLS, EDIT_TOOLS, SHAPE_TOOLS, TOOL_LIST, MODELS, placeModel,
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
-  setTool, flashMsg, flash, toolHint,
+  setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
 } from './core3d.js';
 
 
@@ -49,7 +51,7 @@ scene.add(sun);
 const env = new THREE.Group();                               // sol, caché en passthrough
 env.add(new THREE.GridHelper(10, 40, 0x334466, 0x1c2233));
 scene.add(env);
-scene.add(drawing);
+scene.add(drawing, guides);
 
 // tous les dessins : fixés à la pièce, mais on peut les déplacer / agrandir / tourner à deux mains
 
@@ -70,7 +72,7 @@ for (let i = 0; i < 2; i++) {
 
   const inp = {
     ctrl, grip, hand, side: null, isHand: false, active: false, tracked: false,
-    pressed: false, trigger: false,
+    pressed: false, trigger: false, relN: 0, pressure: null,
     two: false, swipe: null, swipeDir: 0, gamepad: null, btnWas: false, btn2Was: false,
     pos: new THREE.Vector3(),    // point d'action lissé (pincement ou bout de manette)
     tip: new THREE.Vector3(),    // bout de l'index (pour toucher la palette)
@@ -105,8 +107,10 @@ function updateInput(inp) {
     wr.getWorldPosition(inp.wrist);
     inp.tip.copy(_a);
     const d = _a.distanceTo(_b);
-    if (!inp.pressed && d < 0.018) inp.pressed = true;          // hystérésis
-    else if (inp.pressed && d > 0.032) inp.pressed = false;
+    // hystérésis + relâcher confirmé sur 3 images : un trait ne se coupe plus sur un tremblement du suivi
+    if (!inp.pressed && d < 0.018) { inp.pressed = true; inp.relN = 0; }
+    else if (inp.pressed && d > 0.032) { if (++inp.relN >= 3) inp.pressed = false; }
+    else inp.relN = 0;
     // deux doigts : index + majeur tendus, annulaire et auriculaire repliés, pouce écarté
     const ext = n => {
       const t = j[n + '-finger-tip'], m = j[n + '-finger-phalanx-intermediate'];
@@ -123,6 +127,8 @@ function updateInput(inp) {
     target = _a.add(_b);
     inp.tip.copy(target);
     inp.pressed = inp.trigger;
+    const trig = inp.gamepad && inp.gamepad.buttons[0];
+    inp.pressure = trig ? trig.value : null;                     // gâchette analogique = pression du trait
     const btn = !!(inp.gamepad && inp.gamepad.buttons[4] && inp.gamepad.buttons[4].pressed);   // A ou X
     if (btn && !inp.btnWas) inp.swipeDir = -1;
     inp.btnWas = btn;
@@ -238,6 +244,9 @@ function layout() {
   } else if (tab === 'tools') {
     tiles(EDIT_TOOLS);
     const w = (IN - 12) / 2;
+    add({ kind: 'mirror', label: 'Symétrie', x: x0, y, w, h: 76 });
+    add({ kind: 'real', label: 'Taille réelle', x: x0 + w + 12, y, w, h: 76 });
+    y += 96;
     add({ kind: 'clear', label: 'Vider', x: x0, y, w, h: 76 });
     add({ kind: 'export', label: 'Exporter', x: x0 + w + 12, y, w, h: 76 });
     y += 96;
@@ -375,13 +384,14 @@ function drawMenu() {
         txt('Plein', b.x + 6 + half / 2, cy, `${state.wire ? 500 : 600} 24px system-ui`, state.wire ? UI.muted : UI.ink, 'center');
         txt('Fil de fer', b.x + 6 + half * 1.5, cy, `${state.wire ? 600 : 500} 24px system-ui`, state.wire ? UI.ink : UI.muted, 'center');
       } else {
-        // vider / exporter
-        const armed = b.kind === 'clear' && clearArmed;
-        rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : isHover ? UI.hover : UI.soft);
-        const text = armed ? 'Sûr ? Touche encore' : b.label, fg = armed ? '#fff' : UI.ink;
+        // symétrie / taille réelle / vider / exporter
+        const armed = b.kind === 'clear' && clearArmed, on = b.kind === 'mirror' && mirror.on;
+        rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        const text = armed ? 'Sûr ? Touche encore' : on ? 'Symétrie : oui' : b.label;
+        const fg = armed ? '#fff' : on ? UI.blue : UI.ink;
         g.font = '500 24px system-ui';
         const tw = g.measureText(text).width;
-        drawIcon(g, b.kind === 'clear' ? 'trash' : 'export', cx - tw / 2 - 8, cy, 30, fg);
+        drawIcon(g, { clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1' }[b.kind], cx - tw / 2 - 8, cy, 30, fg);
         txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg);
       }
     }
@@ -486,6 +496,17 @@ function pressButton(b) {
   if (kind === 'undo') undo();
   if (kind === 'redo') redo();
   if (kind === 'export') exportScene();
+  if (kind === 'real') realSize();
+  if (kind === 'mirror') {
+    // plan vertical juste devant soi, face à soi : la gauche se reflète à droite
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+    d.y = 0;
+    if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+    d.normalize();
+    const at = head.clone().addScaledVector(d, 0.45);
+    at.y -= 0.2;
+    setMirror(!mirror.on, at, new THREE.Vector3(-d.z, 0, d.x));
+  }
   if (kind === 'clear') {
     if (clearArmed && performance.now() - clearArmed < 2500) { clearAll(); clearArmed = 0; }
     else clearArmed = performance.now();
@@ -551,41 +572,158 @@ function updateMenu(left, right) {
 
 
 // ---------- navigation : attraper le dessin ----------
+//
+// Une main (gauche) pincée : le dessin suit la main, exactement (1:1), rien d'autre.
+// Deux mains pincées : on garde la main gauche, puis on pince la droite.
+//   - le dessin suit le milieu des deux mains ;
+//   - écarter / rapprocher ne change la taille qu'au-delà d'un petit seuil (les tremblements ne font rien) ;
+//   - tourner ne fait pivoter qu'au-delà d'un petit angle ;
+//   - près de la taille réelle, ça s'aimante sur ×1.
+// Retoucher un objet : la main droite tient un dessin (outil Déplacer ou Dupliquer), la gauche pince :
+//   les mêmes gestes tournent / agrandissent cet objet seulement.
+// Un trait de la main droite déjà bien commencé n'est jamais coupé : la main gauche attend qu'il soit fini.
+
+const SCALE_DZ = Math.log(1.12);              // ±12 % d'écart des mains avant de changer la taille
+const ANGLE_DZ = THREE.MathUtils.degToRad(12); // 12° avant de tourner
+const SNAP_1 = Math.log(1.06);                // aimant autour de ×1
+const GRACE = 350;                            // un trait plus jeune que ça est annulé si on prend à deux mains
 
 let nav = null;
 const _m0 = new THREE.Vector3(), _m1 = new THREE.Vector3(), _rq = new THREE.Quaternion();
+
+// repère visuel pendant la prise à deux mains : un fil entre les mains et un anneau au milieu
+const navLine = new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+  new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }),
+);
+const navRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.025, 0.0025, 8, 32),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 }),
+);
+navLine.visible = navRing.visible = false;
+navLine.frustumCulled = false;
+scene.add(navLine, navRing);
+
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+// zone morte sans saut : rien sous le seuil, puis on repart de zéro au seuil
+const deadzone = (v, dz) => Math.sign(v) * Math.max(0, Math.abs(v) - dz);
+
+// geste à deux mains : L, R positions courantes, dans le même repère que L0, R0.
+// Met à jour nav.lr (log de l'échelle) et nav.da (angle autour de la verticale), seuils et lissage compris.
+function twoHands(L, R) {
+  const { L0, R0 } = nav;
+  const lrRaw = Math.log(Math.max(L.distanceTo(R), 0.02) / Math.max(L0.distanceTo(R0), 0.02));
+  if (!nav.scaleOn && Math.abs(lrRaw) > SCALE_DZ) nav.scaleOn = true;
+  nav.lr += ((nav.scaleOn ? deadzone(lrRaw, SCALE_DZ) : 0) - nav.lr) * 0.35;   // lissage : ne tremble pas
+  const daRaw = wrapAngle(Math.atan2(R.x - L.x, R.z - L.z) - Math.atan2(R0.x - L0.x, R0.z - L0.z));
+  if (!nav.angleOn && Math.abs(daRaw) > ANGLE_DZ) nav.angleOn = true;
+  nav.da += ((nav.angleOn ? deadzone(daRaw, ANGLE_DZ) : 0) - nav.da) * 0.35;
+  _m0.addVectors(L0, R0).multiplyScalar(0.5);
+  _m1.addVectors(L, R).multiplyScalar(0.5);
+  _rq.setFromAxisAngle(Y, nav.da);
+}
+
+const _lL = new THREE.Vector3(), _lR = new THREE.Vector3();
+const toDrawing = (p, out) => { drawing.updateMatrixWorld(); return drawing.worldToLocal(out.copy(p)); };
 
 function updateNav(left, right) {
   const palmMenu = handMode && menuOpen && !pinned;                       // main gauche occupée à tenir la palette
   const lp = !!(left && left.pressed && !palmMenu);
   const rp = !!(right && right.pressed && !drag);
+  const obj = rp ? held() : null;                                         // objet tenu par la main droite
+  const drawingNow = rp && !!action && !blocked && !obj;                  // la main droite est en train de tracer
+
+  // la main droite trace depuis un moment : on ne la dérange pas
+  if (drawingNow && (!nav || nav.mode !== 'two') && performance.now() - actionT > GRACE) {
+    nav = null;
+    showNavGuide(null);
+    return;
+  }
+
+  if (lp && obj) {
+    // retouche : on tourne / agrandit l'objet tenu, dans le repère du dessin
+    if (!nav || nav.mode !== 'obj') {
+      nav = {
+        mode: 'obj', obj, L0: toDrawing(left.pos, new THREE.Vector3()), R0: toDrawing(right.pos, new THREE.Vector3()),
+        pos0: obj.position.clone(), quat0: obj.quaternion.clone(), s0: obj.scale.clone(),
+        scaleOn: false, angleOn: false, lr: 0, da: 0,
+      };
+    }
+    twoHands(toDrawing(left.pos, _lL), toDrawing(right.pos, _lR));
+    const k = THREE.MathUtils.clamp(Math.exp(nav.lr), 0.05, 20);
+    obj.scale.copy(nav.s0).multiplyScalar(k);
+    obj.quaternion.copy(_rq).multiply(nav.quat0);
+    obj.position.copy(nav.pos0).sub(_m0).multiplyScalar(k).applyQuaternion(_rq).add(_m1);
+    showNavGuide(left.pos, right.pos, _m0.addVectors(left.pos, right.pos).multiplyScalar(0.5));
+    return;
+  }
+  if (nav && nav.mode === 'obj' && rp) regrab(right.pos);                 // main gauche lâchée : on reprend l'objet sans saut
+
   if (lp && rp) {
-    // deux mains pincées : écarter = agrandir, rapprocher = réduire, tourner = faire pivoter
     if (!nav || nav.mode !== 'two') {
-      if (action) { if (performance.now() - actionT < 400) cancel(); else end(); }   // trait à peine commencé : on l'oublie
+      if (action) cancel();                 // pincement des deux mains presque en même temps : pas de trait
       blocked = true;
       nav = {
         mode: 'two', L0: left.pos.clone(), R0: right.pos.clone(),
         pos0: drawing.position.clone(), quat0: drawing.quaternion.clone(), s0: zs(),
+        scaleOn: false, angleOn: false, lr: 0, da: 0,
       };
     }
-    const { L0, R0 } = nav, L = left.pos, R = right.pos;
-    _m0.addVectors(L0, R0).multiplyScalar(0.5);
-    _m1.addVectors(L, R).multiplyScalar(0.5);
-    const s = THREE.MathUtils.clamp(nav.s0 * L.distanceTo(R) / Math.max(L0.distanceTo(R0), 0.02), 0.05, 20);
+    twoHands(left.pos, right.pos);
+    let s = THREE.MathUtils.clamp(nav.s0 * Math.exp(nav.lr), 0.05, 20);
+    if (nav.scaleOn && Math.abs(Math.log(s)) < SNAP_1) s = 1;            // aimant : taille réelle
     const k = s / nav.s0;
-    const da = Math.atan2(R.x - L.x, R.z - L.z) - Math.atan2(R0.x - L0.x, R0.z - L0.z);
-    _rq.setFromAxisAngle(Y, da);
     drawing.scale.setScalar(s);
     drawing.quaternion.copy(_rq).multiply(nav.quat0);
     drawing.position.copy(nav.pos0).sub(_m0).multiplyScalar(k).applyQuaternion(_rq).add(_m1);
-  } else if (lp && !(right && right.pressed)) {
-    // main gauche pincée seule : on attrape le dessin et on le déplace, 2,5 fois plus vite que la main
+    showNavGuide(left.pos, right.pos, _m1);
+  } else if (lp && !rp) {
+    // main gauche seule : le dessin suit la main, à la même vitesse
     if (!nav || nav.mode !== 'one') nav = { mode: 'one', L0: left.pos.clone(), pos0: drawing.position.clone() };
-    drawing.position.copy(nav.pos0).addScaledVector(_m0.subVectors(left.pos, nav.L0), 2.5);
+    drawing.position.copy(nav.pos0).add(_m0.subVectors(left.pos, nav.L0));
+    showNavGuide(null);
   } else {
     nav = null;
+    showNavGuide(null);
   }
+}
+
+function showNavGuide(L, R, mid) {
+  navLine.visible = navRing.visible = !!L;
+  if (!L) return;
+  const a = navLine.geometry.attributes.position;
+  a.setXYZ(0, L.x, L.y, L.z);
+  a.setXYZ(1, R.x, R.y, R.z);
+  a.needsUpdate = true;
+  navRing.position.copy(mid);
+  navRing.lookAt(head);
+  navLine.material.opacity = nav.scaleOn || nav.angleOn ? 0.8 : 0.4;
+  navRing.material.color.set(nav.mode === 'two' && zs() === 1 ? 0x7cff9a : nav.mode === 'obj' ? 0xffd166 : 0xffffff);
+}
+
+// remet le dessin à sa taille réelle, sans rotation ; ce qui était juste devant soi y reste
+function realSize() {
+  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(new THREE.Quaternion()));
+  const pivot = head.clone().addScaledVector(d, 0.6);
+  drawing.updateMatrixWorld();
+  const local = drawing.worldToLocal(pivot.clone());
+  drawing.scale.setScalar(1);
+  drawing.quaternion.identity();
+  drawing.position.copy(pivot).sub(local);
+  flash('Taille réelle');
+}
+
+function navHint() {
+  if (!nav) return '';
+  if (nav.mode === 'one') return 'Déplacer';
+  const parts = [];
+  if (nav.scaleOn) {
+    const s = nav.mode === 'obj' ? Math.exp(nav.lr) : zs();
+    parts.push(nav.mode === 'two' && s === 1 ? 'Taille réelle' : `×${s.toFixed(2).replace('.', ',')}`);
+  }
+  if (nav.angleOn) parts.push(`${Math.round(THREE.MathUtils.radToDeg(nav.da))}°`);
+  if (parts.length) return (nav.mode === 'obj' ? 'Objet ' : '') + parts.join(' · ');
+  return nav.mode === 'obj' ? 'Écarte pour agrandir l\'objet, tourne pour le pivoter' : 'Écarte pour agrandir, tourne pour pivoter';
 }
 
 // ---------- curseur et consigne ----------
@@ -597,7 +735,9 @@ scene.add(measure, hint);
 const cursor = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ color: state.color }));
 const eraserCursor = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ color: 0xff4444, wireframe: true }));
 eraserCursor.scale.setScalar(0.02);
-scene.add(cursor, eraserCursor);
+// symétrie : un second curseur, discret, montre où le reflet se dessine
+const ghost = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ color: state.color, transparent: true, opacity: 0.45 }));
+scene.add(cursor, eraserCursor, ghost);
 
 let wasPressed = false, blocked = false;
 
@@ -605,7 +745,7 @@ function updateTools(right) {
   if (!right) {
     if (wasPressed) end();
     wasPressed = false;
-    cursor.visible = eraserCursor.visible = false;
+    cursor.visible = eraserCursor.visible = ghost.visible = false;
     return;
   }
   const hit = menuHit(right.tip);
@@ -614,7 +754,9 @@ function updateTools(right) {
   if (right.pressed && !wasPressed) {
     blocked = hit.near || !!drag || !!nav;    // un pincement près de la palette ou pendant la navigation ne dessine pas
     if (!blocked) begin(p);
-  } else if (right.pressed && !blocked) move(p);
+  } else if (right.pressed && !blocked) {
+    if (!(nav && nav.mode === 'obj')) move(p, right.pressure);       // pendant la retouche, la main gauche pilote l'objet
+  }
   else if (!right.pressed && wasPressed && !blocked) end();
   wasPressed = right.pressed;
 
@@ -626,14 +768,20 @@ function updateTools(right) {
   eraserCursor.position.copy(p);
   cursor.material.color.set(state.color);
   cursor.scale.setScalar(Math.max(radius(), 0.004) * (right.pressed ? 1.2 : 1));
+  ghost.visible = cursor.visible && mirror.on && MIRROR_TOOLS(state.tool);
+  if (ghost.visible) {
+    ghost.position.copy(mirrorPoint(p));
+    ghost.scale.copy(cursor.scale);
+    ghost.material.color.set(state.color);
+  }
 }
 
 function hintText(right) {
   const f = flashMsg();
   if (f) return f;
-  if (nav && nav.mode === 'two') return `Échelle ×${zs().toFixed(2).replace('.', ',')}`;
-  if (nav) return 'Déplacement';
+  if (nav) return navHint();
   if (drag) return 'Lâche pour poser la palette';
+  if (held()) return 'Emmène-le • pince à gauche : tourner, agrandir';
   if (!right || (tab && !pinned)) return '';
   return toolHint();
 }
@@ -665,6 +813,7 @@ renderer.setAnimationLoop(() => {
     updateMenu(left, right);
     updateNav(left, right);
     updateTools(right);
+    updateGuides();
     updateHint(left, right);
   } else {
     orbit.update();

@@ -1,0 +1,177 @@
+// Main Levée • réglages partagés (casque et téléphone) : son, lumière, affichage, sauvegardes.
+// Les réglages sont gardés dans le navigateur (localStorage) et reviennent à la prochaine ouverture.
+
+import * as THREE from 'three';
+import { hooks, serialize, deserialize, drawing, flash, changes, action } from './core3d.js';
+
+const KEY = 'main-levee:reglages';
+const SLOT = i => `main-levee:sauvegarde:${i}`;
+const AUTO = 'main-levee:auto';
+export const SLOTS = 3;
+
+export const DEFAULTS = {
+  volume: 0.6,        // 0 = coupé
+  light: 1,           // intensité générale (0,2 à 2)
+  ambient: 0.6,       // part de lumière d'ambiance (0 = tout vient du soleil)
+  sun: 30,            // orientation du soleil, en degrés autour de soi
+  grid: true,         // grille au sol (casque, mode VR)
+  hints: true,        // consignes près du curseur
+  autosave: true,     // sauvegarde auto + reprise à l'ouverture
+};
+export const settings = { ...DEFAULTS };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* réglages abîmés : valeurs par défaut */ }
+
+const listeners = [];
+export function onSettings(fn) { listeners.push(fn); fn(settings); }
+export function setSetting(k, v) {
+  settings[k] = v;
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* stockage plein ou interdit */ }
+  applyLights();
+  listeners.forEach(fn => fn(settings));
+}
+export function resetSettings() { Object.keys(DEFAULTS).forEach(k => setSetting(k, DEFAULTS[k])); }
+
+// ---------- son : petits sons synthétisés (aucun fichier à charger) ----------
+
+let ac = null, master = null;
+// à appeler sur un geste de l'utilisateur (clic d'entrée) : les navigateurs bloquent le son avant
+export function unlockAudio() {
+  try {
+    if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.connect(ac.destination); }
+    if (ac.state === 'suspended') ac.resume();
+  } catch { ac = null; }
+}
+
+function tone(f0, f1, dur, type = 'sine', vol = 0.25, delay = 0) {
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, freq, vol = 0.2) {
+  const n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol;
+  src.connect(f).connect(g).connect(master);
+  src.start();
+}
+
+const SOUNDS = {
+  click: () => tone(1200, 900, 0.04, 'sine', 0.15),
+  tick: () => tone(700, 620, 0.03, 'sine', 0.08),
+  pop: () => tone(480, 920, 0.07, 'sine', 0.18),
+  undo: () => tone(700, 380, 0.09, 'triangle', 0.16),
+  redo: () => tone(380, 700, 0.09, 'triangle', 0.16),
+  erase: () => noise(0.07, 2400, 0.25),
+  clear: () => { noise(0.3, 900, 0.3); tone(400, 120, 0.3, 'sine', 0.12); },
+  save: () => { tone(1046, 1046, 0.12, 'sine', 0.16); tone(1318, 1318, 0.18, 'sine', 0.16, 0.09); },
+  load: () => { tone(1318, 1318, 0.12, 'sine', 0.16); tone(1046, 1046, 0.18, 'sine', 0.16, 0.09); },
+  no: () => tone(240, 200, 0.12, 'square', 0.06),
+};
+let lastSfx = {};
+export function sfx(name) {
+  if (!ac || settings.volume <= 0 || !SOUNDS[name]) return;
+  const now = performance.now();
+  if (now - (lastSfx[name] || 0) < 45) return;          // pas de mitraillette (la gomme qui efface plusieurs traits)
+  lastSfx[name] = now;
+  master.gain.value = settings.volume;
+  try { SOUNDS[name](); } catch { /* contexte audio fermé */ }
+}
+hooks.sfx = sfx;
+
+// ---------- lumière : ambiance + soleil, réglables ----------
+
+export const lights = new THREE.Group();
+const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 2);
+const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+lights.add(hemi, sunLight);
+export function applyLights() {
+  const L = settings.light, a = settings.ambient;
+  hemi.intensity = 3.4 * L * a;                         // valeurs par défaut ≈ l'éclairage d'avant (2 et 1,5)
+  sunLight.intensity = 3.6 * L * (1 - a);
+  const r = THREE.MathUtils.degToRad(settings.sun);
+  sunLight.position.set(Math.sin(r) * 2.2, 3, Math.cos(r) * 2.2);
+}
+applyLights();
+
+// ---------- sauvegardes : 3 emplacements + sauvegarde auto + fichier ----------
+
+function store(key, data) {
+  try { localStorage.setItem(key, JSON.stringify(data)); return true; }
+  catch { flash('Mémoire pleine : exporte en fichier'); sfx('no'); return false; }
+}
+function read(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
+
+const DATE = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+// { empty, text } pour afficher un emplacement
+export function slotInfo(i) {
+  const d = read(SLOT(i));
+  if (!d) return { empty: true, text: 'Vide' };
+  const n = d.objs.length;
+  return { empty: false, text: `${DATE.format(new Date(d.date))} • ${n} dessin${n > 1 ? 's' : ''}` };
+}
+
+export function saveSlot(i) {
+  if (!drawing.children.length) { flash('Rien à sauvegarder'); sfx('no'); return false; }
+  if (!store(SLOT(i), serialize())) return false;
+  flash(`Sauvegardé (emplacement ${i})`);
+  sfx('save');
+  return true;
+}
+
+export async function loadData(data, what = 'Sauvegarde') {
+  try {
+    const n = await deserialize(data);
+    flash(`${what} chargée : ${n} dessin${n > 1 ? 's' : ''}`);
+    sfx('load');
+    return true;
+  } catch (e) {
+    flash(e.message || 'Chargement impossible');
+    sfx('no');
+    return false;
+  }
+}
+export async function loadSlot(i) {
+  const d = read(SLOT(i));
+  if (!d) { flash('Emplacement vide'); sfx('no'); return false; }
+  return loadData(d);
+}
+
+// fichier .json : à garder, à envoyer, à rouvrir sur un autre appareil
+export function exportFile() {
+  if (!drawing.children.length) { flash('Rien à exporter'); sfx('no'); return; }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(serialize())], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `main-levee-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  flash('Fichier exporté');
+  sfx('save');
+}
+export async function importFile(file) {
+  try { return loadData(JSON.parse(await file.text()), 'Fichier'); }
+  catch { flash('Fichier illisible'); sfx('no'); return false; }
+}
+
+// sauvegarde auto : toutes les 5 s s'il y a eu un changement ; reprise à l'ouverture
+let savedAt = -1;
+setInterval(() => {
+  if (!settings.autosave || changes === savedAt || action) return;     // changes / action : liaisons vivantes du moteur
+  savedAt = changes;
+  try { localStorage.setItem(AUTO, JSON.stringify(serialize())); } catch { /* plein : tant pis pour l'auto */ }
+}, 5000);
+export async function resumeAuto() {
+  if (!settings.autosave) return false;
+  const d = read(AUTO);
+  if (!d || !d.objs.length) return false;
+  const ok = await loadData(d, 'Dessin précédent');
+  if (ok) flash('Dessin précédent repris');
+  return ok;
+}

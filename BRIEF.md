@@ -42,10 +42,11 @@ En attendant un casque, le téléphone en fait office : la caméra arrière mont
 | V tenu | Ouvrir ou fermer la palette |
 | Poing tenu 1,2 s | Tout effacer |
 | 1 doigt sur l'écran | Dessiner devant le téléphone (distance réglable) |
-| 2 doigts | Déplacer et agrandir le dessin |
+| 2 doigts | Déplacer, agrandir et tourner le dessin (seuils anti-faux mouvements, aimant sur la taille réelle) |
+| Dessin tenu au doigt (Déplacer) + 2e doigt | Tourner et agrandir cet objet seulement |
 | Tap à 2 doigts / 3 doigts | Annuler / rétablir |
 
-Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, distance du dessin au doigt). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
+Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, taille réelle, symétrie, distance du dessin au doigt). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
 
 ## Version casque (Meta Quest)
 
@@ -53,12 +54,14 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 
 - **Main droite** : pincer pour utiliser l'outil.
 - **Main gauche** : tourner la paume vers soi fait apparaître une petite barre au-dessus du poignet : Couleur, Pinceaux, Outils, Formes, Annuler, Rétablir. Toucher un onglet (index droit) ouvre un seul petit menu au-dessus de la barre ; on glisse le doigt sur les curseurs. Pincer la poignée du menu et tirer le pose où on veut dans l'espace. Maquette : Figma, cadre « VR • Menu compact V3 ». Aperçu sans casque : `vr.html?apercu=color` (ou `brush`, `tools`, `shapes`).
-- **Se déplacer** : main gauche pincée, on attrape le dessin et on le déplace. Les deux mains pincées : écarter pour agrandir, rapprocher pour réduire, tourner pour faire pivoter.
+- **Se déplacer** : main gauche pincée, on attrape le dessin et il suit la main (1:1). Puis pincer aussi la droite : écarter / rapprocher pour la taille (seuil anti-tremblement, aimant sur ×1), tourner pour faire pivoter (seuil de 12°). Un trait déjà commencé n’est jamais coupé.
+- **Retoucher un objet** : le tenir avec l’outil Déplacer (main droite), pincer la gauche : écarter pour l’agrandir, tourner pour le pivoter. Lâcher la gauche : on continue de le déplacer. Tout s’annule.
 - **Annuler / rétablir** : index + majeur tendus, glisser vite la main vers la gauche (annuler) ou la droite (rétablir), n'importe quelle main ; ignoré quand la main touche le menu. Manettes : A ou X annule, B ou Y rétablit. Annuler et Rétablir sont aussi dans la barre.
 - **Deux modes** : passthrough (on dessine dans sa vraie pièce) ou VR (fond noir avec une grille au sol).
 - **Couleur** : carré saturation / luminosité, barre de teinte, opacité, valeurs R V B et hex, pipette, 18 couleurs prêtes.
-- **Pinceaux** (9) : crayon, pinceau, feutre, surligneur, plume, fusain, aquarelle, néon, craie. Taille continue de 2 à 50 mm, opacité.
-- **Outils** : peindre (remplir une zone), gomme, déplacer, pipette, dupliquer, vider, exporter en .glb.
+- **Pinceaux** (9) : crayon, pinceau, feutre, surligneur, plume, fusain, aquarelle, néon, craie. Taille continue de 2 à 50 mm, opacité. Chaque pinceau a son stabilisateur (le trait gomme les tremblements de la main) ; pinceau, plume et aquarelle ont des bouts effilés ; pinceau et plume s’affinent quand on va vite. Avec les manettes, la gâchette règle l’épaisseur comme une pression.
+- **Outils** : peindre (remplir une zone), gomme, déplacer, pipette, dupliquer, recolorer (donne la couleur choisie à un dessin), symétrie, taille réelle, vider, exporter en .glb.
+- **Symétrie** (casque et téléphone) : un plan vertical apparaît devant soi ; traits, remplissages, règles et formes sont reflétés de l’autre côté en direct (un second curseur montre où). Le reflet s’annule avec l’original.
 - **Formes** : règle avec mesure en centimètres, cube, sphère, cylindre, cône, plan (dimensions affichées pendant le tracé), plein ou fil de fer.
 - **Modèles de référence** (onglet Formes, aussi sur téléphone) : mannequin, chaise, canapé, renard. Posés au sol à 1,2 m, à 35 % d'opacité, pour dessiner par-dessus ; on les déplace, duplique, gomme ou annule comme un dessin. Fichiers dans `modeles/` (CC-BY 4.0, crédits dans `modeles/CREDITS.md`).
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.

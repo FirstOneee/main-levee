@@ -5,7 +5,8 @@
 // Main libre devant la caméra : pincer pouce + index = dessiner là où est la main (profondeur = taille de la main),
 //   index + majeur tendus glissés vite vers la gauche = annuler, vers la droite = rétablir,
 //   V tenu immobile = palette, poing tenu = tout effacer.
-// Au doigt : 1 doigt = dessiner devant le téléphone, 2 doigts = déplacer / agrandir le dessin,
+// Au doigt : 1 doigt = dessiner devant le téléphone, 2 doigts = déplacer / agrandir / tourner le dessin,
+//   dessin tenu (Déplacer) + 2e doigt = tourner / agrandir cet objet,
 //   tap à 2 doigts = annuler, tap à 3 doigts = rétablir.
 // Mode pièce (WebXR : Android, ou iPhone via Variant Launch) : le téléphone suit sa position dans la pièce,
 //   le dessin reste à sa place. On dessine en gardant le doigt sur l'écran et en bougeant le téléphone.
@@ -15,6 +16,7 @@ import * as THREE from 'three';
 import {
   COLORS, state, drawing, ICON_PATHS, DRAW_TOOLS, SHAPE_TOOLS, UNIT_SPHERE, Y, measure, actionT,
   undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest, PICK_TOOLS, MODELS, placeModel,
+  mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
 } from './core3d.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -39,7 +41,7 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 5
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(1, 3, 2);
-scene.add(sun, drawing, measure);
+scene.add(sun, drawing, measure, guides);
 state.r = 0.006;
 
 // ---------- correspondance vidéo / écran / espace ----------
@@ -145,7 +147,7 @@ function classify(h) {
 }
 const toScreen = l => ({ x: l.x * vw * sc + ox, y: l.y * vh * sc + oy });
 
-let hp = null, pinching = false, handDrawing = false, swipe = null;
+let hp = null, pinching = false, handDrawing = false, swipe = null, relN = 0;
 let peaceStart = 0, peaceFired = false, peaceAt = null, fistStart = 0, lastPinchT = -1e9;
 const SWIPE_MS = 450, SWIPE_DIST = 1.1;   // glissé : plus d'une taille de paume en moins de 450 ms
 
@@ -193,8 +195,11 @@ function updateHand() {
 
   // pincement pouce + index avec hystérésis
   const was = pinching;
-  if (!pinching && c.pinch < 0.3 && !c.fist && !c.peace) pinching = true;
-  else if (pinching && (c.pinch > 0.45 || c.fist)) pinching = false;
+  // relâcher confirmé sur 2 images : le trait ne se coupe pas sur une détection ratée
+  if (!pinching && c.pinch < 0.3 && !c.fist && !c.peace) { pinching = true; relN = 0; }
+  else if (pinching && c.fist) pinching = false;
+  else if (pinching && c.pinch > 0.45) { if (++relN >= 2) pinching = false; }
+  else relN = 0;
   if (pinching) lastPinchT = now();
 
   // poing bien fermé et tenu : tout effacer
@@ -235,37 +240,70 @@ function screenRay(x, y) {
 }
 
 // ---------- doigts sur l'écran ----------
+//
+// 1 doigt : dessiner (ou attraper un dessin avec Déplacer / Dupliquer).
+// 2 doigts : glisser = déplacer, écarter = agrandir, tourner = faire pivoter le dessin. Taille et rotation ne
+//   démarrent qu'au-delà d'un petit seuil (pas de zoom involontaire), et la taille s'aimante sur ×1.
+// Un dessin tenu au doigt + un 2e doigt : on tourne / agrandit cet objet seulement ; on relève le 2e doigt
+//   et le premier continue de le déplacer.
+
+const SCALE_DZ = Math.log(1.1), ANGLE_DZ = THREE.MathUtils.degToRad(10), SNAP_1 = Math.log(1.06);
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+const deadzone = (v, dz) => Math.sign(v) * Math.max(0, Math.abs(v) - dz);
+// geste à deux doigts : met à jour g.lr (log de l'échelle) et g.da (angle), seuils compris
+function pinchTwist(g, p) {
+  const lrRaw = Math.log(Math.max(tDist(p), 20) / g.d0);
+  if (!g.scaleOn && Math.abs(lrRaw) > SCALE_DZ) g.scaleOn = true;
+  g.lr = g.scaleOn ? deadzone(lrRaw, SCALE_DZ) : 0;
+  const daRaw = -wrapAngle(tAng(p) - g.a0);
+  if (!g.angleOn && Math.abs(daRaw) > ANGLE_DZ) g.angleOn = true;
+  g.da = g.angleOn ? deadzone(daRaw, ANGLE_DZ) : 0;
+}
 
 let fingerDraw = null, touchG = null, touchNav = false, fingerDist = 0.45;
 const tPts = e => [...e.touches].map(t => ({ x: t.clientX, y: t.clientY }));
 const tMid = p => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length });
 const tDist = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+const tAng = p => Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
 const gl = $('gl');
+const _rq = new THREE.Quaternion();
+
+function startFinger(x, y) {
+  fingerDraw = { x, y, dist: fingerDist };
+  let pick = null;
+  if (PICK_TOOLS.includes(state.tool)) {                      // on attrape à la distance où se trouve le dessin
+    const r = screenRay(x, y), hit = pickAlong(r.o, r.d);
+    if (hit) { pick = hit.obj; fingerDraw.dist = hit.dist; }
+  }
+  begin(screenToWorld(x, y, fingerDraw.dist), pick);
+}
 
 gl.addEventListener('touchstart', e => {
   e.preventDefault();
   const p = tPts(e);
   if (p.length === 1 && !touchG) {
     touchG = { max: 1, t0: now(), moved: false, x0: p[0].x, y0: p[0].y };
-    if (!handDrawing) {
-      fingerDraw = { x: p[0].x, y: p[0].y, dist: fingerDist };
-      let pick = null;
-      if (PICK_TOOLS.includes(state.tool)) {                      // on attrape à la distance où se trouve le dessin
-        const r = screenRay(p[0].x, p[0].y), hit = pickAlong(r.o, r.d);
-        if (hit) { pick = hit.obj; fingerDraw.dist = hit.dist; }
-      }
-      begin(screenToWorld(p[0].x, p[0].y, fingerDraw.dist), pick);
-    }
+    if (!handDrawing) startFinger(p[0].x, p[0].y);
     return;
   }
+  const m = tMid(p);
+  // un dessin tenu au doigt + 2e doigt : retouche de cet objet
+  if (fingerDraw && held() && p.length === 2) {
+    const o = held();
+    fingerDraw.paused = true;
+    touchG = { max: 2, t0: touchG ? touchG.t0 : now(), moved: true, obj: o, m0: m, d0: Math.max(tDist(p), 20), a0: tAng(p),
+      s0: o.scale.clone(), q0: o.quaternion.clone(), lr: 0, da: 0, scaleOn: false, angleOn: false };
+    return;
+  }
+  if (touchG && touchG.obj) return;                              // 3e doigt pendant la retouche : on l'ignore
   // 2 doigts ou plus : on arrête le trait (oublié s'il venait de commencer) et on passe en navigation
   if (fingerDraw) { if (now() - actionT < 300) cancel(); else end(); fingerDraw = null; }
-  const m = tMid(p);
   touchNav = true;
   touchG = {
     max: Math.max(touchG ? touchG.max : 0, p.length), t0: touchG ? touchG.t0 : now(), moved: touchG ? touchG.moved : false,
-    m0: m, d0: p.length > 1 ? Math.max(tDist(p), 20) : 0, s0: drawing.scale.x, pos0: drawing.position.clone(),
-    pivot: screenToWorld(m.x, m.y, fingerDist),
+    m0: m, d0: p.length > 1 ? Math.max(tDist(p), 20) : 0, a0: p.length > 1 ? tAng(p) : 0,
+    s0: drawing.scale.x, pos0: drawing.position.clone(), q0: drawing.quaternion.clone(),
+    pivot: screenToWorld(m.x, m.y, fingerDist), lr: 0, da: 0, scaleOn: false, angleOn: false,
   };
 }, { passive: false });
 
@@ -273,24 +311,44 @@ gl.addEventListener('touchmove', e => {
   e.preventDefault();
   if (!touchG) return;
   const p = tPts(e);
-  if (fingerDraw && p.length === 1) {
+  if (touchG.obj && p.length >= 2) {
+    // retouche : l'objet tourne sur lui-même et grandit / rétrécit
+    pinchTwist(touchG, p);
+    const o = touchG.obj;
+    o.scale.copy(touchG.s0).multiplyScalar(THREE.MathUtils.clamp(Math.exp(touchG.lr), 0.05, 20));
+    o.quaternion.copy(_rq.setFromAxisAngle(Y, touchG.da)).multiply(touchG.q0);
+  } else if (fingerDraw && !fingerDraw.paused && p.length === 1) {
     fingerDraw.x = p[0].x; fingerDraw.y = p[0].y;
     if (Math.hypot(p[0].x - touchG.x0, p[0].y - touchG.y0) > 12) touchG.moved = true;
   } else if (touchG.d0 && p.length >= 2) {
-    // 2 doigts : écarter = agrandir le dessin, glisser = le déplacer (autour du point visé)
-    const m = tMid(p), d = tDist(p);
-    const s = THREE.MathUtils.clamp(touchG.s0 * d / touchG.d0, 0.05, 20), k = s / touchG.s0;
+    // 2 doigts : glisser = déplacer, écarter = agrandir, tourner = pivoter (autour du point visé)
+    const m = tMid(p);
+    pinchTwist(touchG, p);
+    let s = THREE.MathUtils.clamp(touchG.s0 * Math.exp(touchG.lr), 0.05, 20);
+    if (touchG.scaleOn && Math.abs(Math.log(s)) < SNAP_1) s = 1;           // aimant : taille réelle
+    const k = s / touchG.s0;
+    _rq.setFromAxisAngle(Y, touchG.da);
     const shift = screenToWorld(m.x, m.y, fingerDist).sub(touchG.pivot);
     drawing.scale.setScalar(s);
-    drawing.position.copy(touchG.pos0).sub(touchG.pivot).multiplyScalar(k).add(touchG.pivot).add(shift);
-    if (Math.abs(d - touchG.d0) > 12 || Math.hypot(m.x - touchG.m0.x, m.y - touchG.m0.y) > 12) touchG.moved = true;
+    drawing.quaternion.copy(_rq).multiply(touchG.q0);
+    drawing.position.copy(touchG.pos0).sub(touchG.pivot).multiplyScalar(k).applyQuaternion(_rq).add(touchG.pivot).add(shift);
+    if (touchG.scaleOn || touchG.angleOn || Math.hypot(m.x - touchG.m0.x, m.y - touchG.m0.y) > 12) touchG.moved = true;
   }
 }, { passive: false });
 
 const touchEnd = e => {
   e.preventDefault();
   if (!touchG) return;
-  if (e.touches.length) { if (touchG.max >= 2) touchG.d0 = 0; return; }
+  if (e.touches.length) {
+    if (touchG.obj) {
+      // 2e doigt relevé : le doigt qui reste reprend l'objet là où il est, sans saut
+      const t = e.touches[0];
+      fingerDraw.x = t.clientX; fingerDraw.y = t.clientY; fingerDraw.paused = false;
+      regrab(screenToWorld(t.clientX, t.clientY, fingerDraw.dist));
+      touchG = { max: 2, t0: touchG.t0, moved: true, x0: t.clientX, y0: t.clientY };
+    } else if (touchG.max >= 2) touchG.d0 = 0;
+    return;
+  }
   if (fingerDraw) { end(); fingerDraw = null; }
   // tap court sans bouger : 2 doigts = annuler, 3 doigts = rétablir
   if (touchG.max >= 2 && !touchG.moved && now() - touchG.t0 < 350) touchG.max === 2 ? undo() : redo();
@@ -328,6 +386,33 @@ const eraserCursor = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ c
 eraserCursor.scale.setScalar(0.02);
 scene.add(cursor, eraserCursor);
 
+// symétrie : un second curseur, discret, montre où le reflet se dessine
+const ghost = new THREE.Mesh(UNIT_SPHERE, new THREE.MeshBasicMaterial({ color: state.color, transparent: true, opacity: 0.45 }));
+ghost.visible = false;
+scene.add(ghost);
+function showGhost(at) {
+  ghost.visible = !!at && mirror.on && MIRROR_TOOLS(state.tool);
+  if (!ghost.visible) return;
+  ghost.position.copy(mirrorPoint(at));
+  ghost.scale.copy(cursor.scale);
+  ghost.material.color.set(state.color);
+}
+
+const fmtX = v => `×${v.toFixed(2).replace('.', ',')}`;
+const fmtDeg = a => `${Math.round(THREE.MathUtils.radToDeg(a))}°`;
+function navHint(g) {
+  const parts = [];
+  if (g.scaleOn) parts.push(drawing.scale.x === 1 ? 'Taille réelle' : fmtX(drawing.scale.x));
+  if (g.angleOn) parts.push(fmtDeg(g.da));
+  return parts.length ? parts.join(' · ') : 'Glisse pour déplacer, écarte pour agrandir, tourne pour pivoter';
+}
+function objHint(g) {
+  const parts = [];
+  if (g.scaleOn) parts.push(fmtX(Math.exp(g.lr)));
+  if (g.angleOn) parts.push(fmtDeg(g.da));
+  return parts.length ? 'Objet ' + parts.join(' · ') : 'Écarte pour agrandir l\'objet, tourne pour le pivoter';
+}
+
 let hintMsg = '', hintT = -1e9;
 function flashHint(t) { hintMsg = t; hintT = now(); }
 function hintText(handSeen) {
@@ -335,7 +420,9 @@ function hintText(handSeen) {
   if (f) return f;
   if (now() - hintT < 2500) return hintMsg;
   if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((now() - fistStart) / 12))} %`;
-  if (touchNav && touchG && touchG.d0) return `Échelle ×${drawing.scale.x.toFixed(2).replace('.', ',')}`;
+  if (touchG && touchG.obj) return objHint(touchG);
+  if (touchNav && touchG && touchG.d0) return navHint(touchG);
+  if (held()) return 'Emmène-le • 2e doigt : tourner, agrandir';
   const t = toolHint();
   if (t) return t;
   if (!handSeen && !drawing.children.length) return 'Main devant la caméra, ou dessine au doigt';
@@ -350,7 +437,7 @@ renderer.setAnimationLoop(() => {
   detect();
   const hw = updateHand();
   const fw = fingerDraw ? screenToWorld(fingerDraw.x, fingerDraw.y, fingerDraw.dist || fingerDist) : null;
-  if (fw) move(fw);                                   // le trait suit aussi le téléphone qui bouge
+  if (fw && !fingerDraw.paused) move(fw);                                   // le trait suit aussi le téléphone qui bouge
 
   const at = fw || hw;
   const erasing = state.tool === 'eraser';
@@ -362,6 +449,8 @@ renderer.setAnimationLoop(() => {
     cursor.material.color.set(state.color);
     cursor.scale.setScalar(Math.max(radius(), 0.003) * (pinching || fw ? 1.2 : 1));
   }
+  updateGuides();
+  showGhost(at && !erasing ? at : null);
 
   const text = hintText(!!hw);
   const h = $('hint');
@@ -441,6 +530,8 @@ function xrFrame() {
   eraserCursor.position.copy(at);
   cursor.material.color.set(state.color);
   cursor.scale.setScalar(Math.max(radius(), 0.003) * (p ? 1.2 : 1));
+  updateGuides();
+  showGhost(erasing ? null : at);
   const text = xrHint(), h = $('hint');
   h.style.display = text ? 'block' : 'none';
   if (text && h.textContent !== text) h.textContent = text;
@@ -554,6 +645,34 @@ $('tClear').onclick = () => {
   refresh();
 };
 $('tCenter').onclick = () => { recenter(); flashHint('Vue recentrée'); };
+// symétrie : plan vertical devant le téléphone, face à lui (la gauche se reflète à droite)
+$('tMirror').innerHTML = icon('mirror') + 'Symétrie';
+$('tMirror').onclick = () => {
+  const cam = xrOn ? renderer.xr.getCamera() : camera;
+  cam.updateMatrixWorld();
+  const o = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+  d.y = 0;
+  if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+  d.normalize();
+  setMirror(!mirror.on, o.addScaledVector(d, fingerDist), new THREE.Vector3(-d.z, 0, d.x));
+  refresh();
+  togglePanel(false);
+};
+// taille réelle : le dessin reprend sa taille et son orientation, ce qui est devant le téléphone y reste
+$('tReal').innerHTML = icon('scale1') + 'Taille réelle';
+$('tReal').onclick = () => {
+  const cam = xrOn ? renderer.xr.getCamera() : camera;
+  cam.updateMatrixWorld();
+  const pivot = new THREE.Vector3(0, 0, -fingerDist).applyMatrix4(cam.matrixWorld);
+  drawing.updateMatrixWorld();
+  const local = drawing.worldToLocal(pivot.clone());
+  drawing.scale.setScalar(1);
+  drawing.quaternion.identity();
+  drawing.position.copy(pivot).sub(local);
+  flashHint('Taille réelle');
+  togglePanel(false);
+};
 $('dist').oninput = e => { fingerDist = e.target.value / 100; $('distOut').textContent = `${e.target.value} cm`; };
 
 // couleur : teinte + saturation / luminosité, comme une roue de peintre
@@ -638,6 +757,7 @@ function refresh() {
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === state.tool));
   $('solid').classList.toggle('on', !state.wire);
   $('wire').classList.toggle('on', state.wire);
+  $('tMirror').classList.toggle('on', mirror.on);
   $('tClear').innerHTML = icon('trash') + (clearArmed && now() - clearArmed < 2500 ? 'Sûr ?' : 'Vider');
   $('tClear').classList.toggle('danger', !!clearArmed && now() - clearArmed < 2500);
   $('palIcon').innerHTML = icon(state.tool);
