@@ -22,6 +22,9 @@ import {
   UNIT_SPHERE, Y, makeLabel, setLabel, measure, action, actionT, undo, redo, clearAll, begin, move, end, cancel,
   setTool, flashMsg, flash, toolHint, mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
 } from './core3d.js';
+import {
+  settings, setSetting, onSettings, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, resumeAuto,
+} from './reglages.js';
 
 
 // ---------- scène ----------
@@ -43,15 +46,15 @@ const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.set(0, 1.3, -0.4);
 orbit.update();
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(1, 3, 2);
-scene.add(sun);
+scene.add(lights);                                           // ambiance + soleil, réglables (onglet Réglages)
 
 const env = new THREE.Group();                               // sol, caché en passthrough
 env.add(new THREE.GridHelper(10, 40, 0x334466, 0x1c2233));
 scene.add(env);
 scene.add(drawing, guides);
+let inAR = false;
+const applyEnv = () => { env.visible = !inAR && settings.grid; };   // grille au sol : en VR seulement, si elle est demandée
+onSettings(applyEnv);
 
 // tous les dessins : fixés à la pièce, mais on peut les déplacer / agrandir / tourner à deux mains
 
@@ -173,14 +176,14 @@ const ICON2D = Object.fromEntries(Object.entries(ICON_PATHS).map(([k, ds]) => [k
 const UI = { white: '#ffffff', ink: '#151515', muted: '#78746c', line: '#e6e0d3', soft: '#f4f2ed', hover: '#e9e5dc', sel: '#eef1ff', blue: '#1d3cff', red: '#e5484d' };
 const PAL = ['#ffffff', '#a8a29e', '#1f1f1f', '#ef4444', '#f472b6', '#fb923c', '#facc15', '#4ade80', '#16a34a',
   '#2dd4bf', '#38bdf8', '#1d3cff', '#a78bfa', '#7c3aed', '#d946ef', '#fca5a5', '#fdba74', '#78350f'];
-const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes']];
-const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube' };
-const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes' };
-const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size']);
+const TABS = [['color', 'Couleur'], ['brush', 'Pinceaux'], ['tools', 'Outils'], ['shapes', 'Formes'], ['settings', 'Réglages']];
+const TAB_ICON = { brush: 'brush', tools: 'eraser', shapes: 'cube', settings: 'gear' };
+const TITLES = { color: 'Couleur', brush: 'Pinceaux', tools: 'Outils', shapes: 'Formes', settings: 'Réglages' };
+const SLIDERS = new Set(['sv', 'hue', 'alpha', 'size', 'volume', 'light', 'ambient', 'sun']);
 const R_MIN = 0.001, R_MAX = 0.025;                     // taille du trait : rayon de 1 à 25 mm
 
 // canvas en pixels (2x la maquette) : le menu en haut, la barre en bas, au plus près du poignet
-const CW = 720, CH = 1000, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
+const CW = 720, CH = 1100, MX = 12, PW = CW - MX * 2, PP = 20, IN = PW - PP * 2;
 const DOCK_H = 136, DOCK_Y = CH - DOCK_H - 6, GAP = 20;
 let tab = null, BUTTONS = [], PANEL = null, DOCK = null;
 
@@ -205,7 +208,7 @@ function layout() {
   BUTTONS = [];
   // barre : 4 onglets | annuler, rétablir
   let x = MX + 12;
-  const ty = DOCK_Y + 12, th = DOCK_H - 24, tw = 112;
+  const ty = DOCK_Y + 12, th = DOCK_H - 24, tw = 86;
   for (const [v, l] of TABS) { BUTTONS.push({ kind: 'tab', val: v, label: l, x, y: ty, w: tw, h: th }); x += tw + 8; }
   const sepX = x + 6;
   x += 20;
@@ -250,6 +253,31 @@ function layout() {
     add({ kind: 'clear', label: 'Vider', x: x0, y, w, h: 76 });
     add({ kind: 'export', label: 'Exporter', x: x0 + w + 12, y, w, h: 76 });
     y += 96;
+  } else if (tab === 'settings') {
+    const sec = (label, note = '') => { add({ kind: 'label', label, note, x: x0, y, w: IN, h: 40 }); y += 52; };
+    sec('SON', 'à 0 : coupé');
+    slider('volume', 'VOLUME');
+    sec('LUMIÈRE');
+    slider('light', 'FORCE');
+    slider('ambient', 'AMBIANCE');
+    slider('sun', 'SOLEIL');
+    sec('AFFICHAGE');
+    const w3 = (IN - 24) / 3;
+    [['grid', 'Grille'], ['hints', 'Consignes'], ['autosave', 'Auto-sauve']].forEach(([v, l], i) =>
+      add({ kind: 'toggle', val: v, label: l, x: x0 + i * (w3 + 12), y, w: w3, h: 64 }));
+    y += 84;
+    sec('SAUVEGARDES', 'gardées dans le casque');
+    refreshSlots();
+    const bw = 128;
+    for (let i = 1; i <= SLOTS; i++) {
+      add({ kind: 'slot', val: i, x: x0, y, w: IN - 2 * (bw + 12), h: 64 });
+      add({ kind: 'save', val: i, label: 'Sauver', x: x0 + IN - 2 * bw - 12, y, w: bw, h: 64 });
+      add({ kind: 'load', val: i, label: 'Charger', x: x0 + IN - bw, y, w: bw, h: 64 });
+      y += 76;
+    }
+    y += 8;
+    add({ kind: 'json', label: 'Exporter en fichier .json', x: x0, y, w: IN, h: 64 });
+    y += 84;
   } else {
     tiles(SHAPE_TOOLS);
     add({ kind: 'wire', x: x0, y, w: IN, h: 76 });
@@ -292,11 +320,19 @@ function drawIcon(g, name, cx, cy, size, color) {
 
 function sliderValue(kind) {
   if (kind === 'hue') return hsv.h;
+  if (kind === 'volume') return settings.volume;
+  if (kind === 'light') return (settings.light - 0.2) / 1.8;
+  if (kind === 'ambient') return settings.ambient;
+  if (kind === 'sun') return settings.sun / 360;
   if (kind === 'alpha') return state.opacity;
   return (radius() - R_MIN) / (R_MAX - R_MIN);
 }
 function sliderText(kind) {
   if (kind === 'hue') return Math.round(hsv.h * 360) + '°';
+  if (kind === 'volume') return settings.volume > 0 ? Math.round(settings.volume * 100) + ' %' : 'Coupé';
+  if (kind === 'light') return Math.round(settings.light * 100) + ' %';
+  if (kind === 'ambient') return Math.round(settings.ambient * 100) + ' %';
+  if (kind === 'sun') return Math.round(settings.sun) + '°';
   if (kind === 'alpha') return Math.round(state.opacity * 100) + ' %';
   return (radius() * 2000).toFixed(0).replace('.', ',') + ' mm';
 }
@@ -328,6 +364,7 @@ function drawMenu() {
         const meta = tab === 'color' ? state.color.toUpperCase()
           : tab === 'brush' ? `${BRUSH_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : 'Pinceau'} • ${sliderText('size')}`
           : tab === 'tools' ? (EDIT_TOOLS.some(t => t[0] === state.tool) ? toolLabel(state.tool) : '')
+          : tab === 'settings' ? 'gardés dans ce navigateur'
           : state.wire ? 'Fil de fer' : 'Plein';
         txt(TITLES[tab], b.x + 28, b.y + 46, '600 28px system-ui', UI.ink);
         txt(meta, b.x + b.w - 28, b.y + 46, '500 24px system-ui', UI.muted, 'right');
@@ -383,16 +420,27 @@ function drawMenu() {
         rr(b.x + 6 + (state.wire ? half : 0), b.y + 6, half, b.h - 12, 18, UI.white);
         txt('Plein', b.x + 6 + half / 2, cy, `${state.wire ? 500 : 600} 24px system-ui`, state.wire ? UI.muted : UI.ink, 'center');
         txt('Fil de fer', b.x + 6 + half * 1.5, cy, `${state.wire ? 600 : 500} 24px system-ui`, state.wire ? UI.ink : UI.muted, 'center');
+      } else if (b.kind === 'toggle') {
+        const on = !!settings[b.val];
+        rr(b.x, b.y, b.w, b.h, 20, on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        txt(b.label, cx, cy, `${on ? 600 : 500} 22px system-ui`, on ? UI.blue : UI.muted, 'center');
+      } else if (b.kind === 'slot') {
+        const info = slots[b.val - 1] || { empty: true, text: 'Vide' };
+        rr(b.x, b.y, b.w, b.h, 20, UI.soft);
+        txt(String(b.val), b.x + 22, cy, '600 24px ui-monospace, monospace', UI.ink);
+        txt(info.text, b.x + 56, cy, '500 21px system-ui', info.empty ? UI.muted : UI.ink);
       } else {
-        // symétrie / taille réelle / vider / exporter
-        const armed = b.kind === 'clear' && clearArmed, on = b.kind === 'mirror' && mirror.on;
-        rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : on ? UI.sel : isHover ? UI.hover : UI.soft, on ? UI.blue : null, 4);
-        const text = armed ? 'Sûr ? Touche encore' : on ? 'Symétrie : oui' : b.label;
-        const fg = armed ? '#fff' : on ? UI.blue : UI.ink;
+        // symétrie / taille réelle / vider / exporter / sauver / charger
+        const armed = isArmed(b), on = b.kind === 'mirror' && mirror.on;
+        const off = b.kind === 'load' && (slots[b.val - 1] || {}).empty;
+        rr(b.x, b.y, b.w, b.h, 24, armed ? UI.red : on ? UI.sel : isHover && !off ? UI.hover : UI.soft, on ? UI.blue : null, 4);
+        const text = armed ? (b.w < 200 ? 'Sûr ?' : 'Sûr ? Touche encore') : on ? 'Symétrie : oui' : b.label;
+        const fg = armed ? '#fff' : on ? UI.blue : off ? UI.muted : UI.ink;
         g.font = '500 24px system-ui';
         const tw = g.measureText(text).width;
-        drawIcon(g, { clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1' }[b.kind], cx - tw / 2 - 8, cy, 30, fg);
-        txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg);
+        const ic = { clear: 'trash', export: 'export', mirror: 'mirror', real: 'scale1', save: 'save', load: 'load', json: 'export' }[b.kind];
+        if (b.w >= 200) { drawIcon(g, ic, cx - tw / 2 - 8, cy, 30, fg); txt(text, cx - tw / 2 + 16, cy, '500 24px system-ui', fg); }
+        else txt(text, cx, cy, '500 22px system-ui', fg, 'center');
       }
     }
     g.restore();
@@ -459,6 +507,10 @@ function slide(b, px, py) {
   if (b.kind === 'sv') { hsv.s = t; hsv.v = 1 - Math.max(0, Math.min(1, (py - b.y) / b.h)); state.color = hsvToHex(hsv); }
   else if (b.kind === 'hue') { hsv.h = Math.min(t, 0.999); state.color = hsvToHex(hsv); }
   else if (b.kind === 'alpha') state.opacity = Math.max(0.05, Math.round(t * 20) / 20);
+  else if (b.kind === 'volume') { const v = Math.round(t * 20) / 20; if (v !== settings.volume) { setSetting('volume', v); sfx('tick'); } }
+  else if (b.kind === 'light') setSetting('light', 0.2 + Math.round(t * 36) / 20);
+  else if (b.kind === 'ambient') setSetting('ambient', Math.round(t * 20) / 20);
+  else if (b.kind === 'sun') setSetting('sun', Math.round(t * 72) * 5);
   else state.r = R_MIN + t * (R_MAX - R_MIN);
   shownColor = state.color;
 }
@@ -473,9 +525,28 @@ function exportScene() {
   }, () => flash('Export impossible'), { binary: true });
 }
 
+// emplacements de sauvegarde, relus quand le menu Réglages s'ouvre ou après une sauvegarde
+let slots = [];
+function refreshSlots() { slots = Array.from({ length: SLOTS }, (_, i) => slotInfo(i + 1)); }
+// confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit
+let armed = null;
+const armKey = b => b.kind + ':' + (b.val ?? '');
+const isArmed = b => (b.kind === 'clear' && !!clearArmed) || (!!armed && armed.key === armKey(b) && performance.now() - armed.t < 2500);
+function confirmFirst(b, needed) {
+  if (!needed || isArmed(b)) { armed = null; return true; }
+  armed = { key: armKey(b), t: performance.now() };
+  sfx('click');
+  return false;
+}
+
 function pressButton(b) {
   const { kind, val } = b;
   if (kind !== 'clear') clearArmed = 0;
+  if (!['undo', 'redo', 'clear', 'save', 'load', 'header', 'label', 'slot'].includes(kind)) sfx('click');
+  if (kind === 'toggle') setSetting(val, !settings[val]);
+  if (kind === 'json') exportFile();
+  if (kind === 'save' && confirmFirst(b, !(slots[val - 1] || {}).empty)) { saveSlot(val); refreshSlots(); }
+  if (kind === 'load' && !(slots[val - 1] || {}).empty && confirmFirst(b, drawing.children.length > 0)) loadSlot(val);
   if (kind === 'header') { if (pinned && !handMode) { pinned = false; toggleMenu(false); } return; }   // manettes : toucher la poignée renvoie le menu au poignet
   if (kind === 'tab') { setTab(tab === val ? null : val); return; }
   if (kind === 'tool') {
@@ -552,6 +623,7 @@ function updateMenu(left, right) {
   menu.updateMatrixWorld();
 
   if (clearArmed && now - clearArmed > 2500) { clearArmed = 0; drawMenu(); }
+  if (armed && now - armed.t > 2500) { armed = null; drawMenu(); }
   if (PANEL && now - openT < 240) drawMenu();      // animation d'ouverture
 
   const btn = drag ? null : (hit.btn || (hit.at && hit.at.kind === 'header' ? hit.at : null));
@@ -781,6 +853,7 @@ function hintText(right) {
   if (f) return f;
   if (nav) return navHint();
   if (drag) return 'Lâche pour poser la palette';
+  if (!settings.hints) return '';                    // consignes coupées : seuls les messages courts restent
   if (held()) return 'Emmène-le • pince à gauche : tourner, agrandir';
   if (!right || (tab && !pinned)) return '';
   return toolHint();
@@ -833,6 +906,7 @@ const msg = document.getElementById('msg');
 const overlay = document.getElementById('overlay');
 
 async function enter(mode) {
+  unlockAudio();                       // le clic d'entrée autorise le son
   try {
     const session = await navigator.xr.requestSession(mode, {
       requiredFeatures: ['local-floor'],
@@ -840,14 +914,16 @@ async function enter(mode) {
     });
     const ar = mode === 'immersive-ar';
     scene.background = ar ? null : BG;
-    env.visible = !ar;
+    inAR = ar;
+    applyEnv();
     renderer.setClearColor(0x000000, ar ? 0 : 1);
     await renderer.xr.setSession(session);
     overlay.style.display = 'none';
     session.addEventListener('end', () => {
       overlay.style.display = '';
       scene.background = BG;
-      env.visible = true;
+      inAR = false;
+      applyEnv();
     });
   } catch (e) {
     msg.textContent = 'Impossible de lancer la session : ' + e.message;
@@ -870,3 +946,6 @@ async function initButtons() {
   }
 }
 initButtons();
+
+// reprise du dessin précédent (sauvegarde auto), si le réglage est activé
+resumeAuto();

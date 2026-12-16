@@ -85,6 +85,14 @@
     .pill svg{width:18px;height:18px}
     .pill.on{background:var(--text);color:#111}
     .pill.danger{background:var(--danger);color:#fff}
+    .pill:disabled{opacity:.35}
+    .page[data-page=settings]{max-height:52vh;overflow-y:auto;touch-action:pan-y;margin-right:-6px;padding-right:6px}
+    .page[data-page=settings] .slider{margin-bottom:8px}
+    .slot{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+    .slot b{width:22px;text-align:center;font:600 14px ui-monospace,monospace}
+    .slot span{flex:1;min-width:0;font:500 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .slot span.empty{color:var(--muted)}
+    .slot .pill{flex:none;width:72px;height:38px;font-size:12px}
 
     /* couleur : carré saturation / luminosité + barre de teinte */
     #sv{position:relative;height:150px;border-radius:14px;overflow:hidden;touch-action:none}
@@ -140,6 +148,7 @@
       <button data-tab="brushes" class="on">Pinceaux</button>
       <button data-tab="color">Couleur</button>
       <button data-tab="tools">Outils</button>
+      <button data-tab="settings">Réglages</button>
     </div>
     <div class="page on" data-page="brushes">
       <div class="sub">Dessin</div><div class="grid" id="drawTools" style="grid-template-columns:repeat(5,1fr)"></div>
@@ -166,6 +175,21 @@
       <div class="row"><button class="pill" id="tMirror"></button></div>
       <div class="sub">Dessin au doigt</div>
       <label class="slider">Distance<input id="dist" type="range" min="20" max="120" value="45"><output id="distOut">45 cm</output></label>
+    </div>
+    <div class="page" data-page="settings">
+      <div class="sub">Son</div>
+      <label class="slider">Volume<input id="sVolume" type="range" min="0" max="100" step="5"><output></output></label>
+      <div class="sub">Lumière</div>
+      <label class="slider">Force<input id="sLight" type="range" min="20" max="200" step="5"><output></output></label>
+      <label class="slider">Ambiance<input id="sAmbient" type="range" min="0" max="100" step="5"><output></output></label>
+      <label class="slider">Soleil<input id="sSun" type="range" min="0" max="355" step="5"><output></output></label>
+      <div class="sub">Affichage</div>
+      <div class="row"><button class="pill" id="tHints">Consignes</button><button class="pill" id="tAuto">Sauvegarde auto</button></div>
+      <div class="sub">Sauvegardes (dans ce téléphone)</div>
+      <div id="slots"></div>
+      <div class="sub">Fichier</div>
+      <div class="row"><button class="pill" id="tExport"></button><button class="pill" id="tImport"></button></div>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
     </div>
   </div>
 

@@ -18,6 +18,9 @@ import {
   undo, redo, clearAll, begin, move, end, cancel, setTool, flashMsg, toolHint, radius, hitTest, PICK_TOOLS, MODELS, placeModel,
   mirror, setMirror, guides, updateGuides, mirrorPoint, held, regrab, MIRROR_TOOLS,
 } from './core3d.js';
+import {
+  settings, setSetting, lights, unlockAudio, sfx, SLOTS, slotInfo, saveSlot, loadSlot, exportFile, importFile, resumeAuto,
+} from './reglages.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -38,10 +41,7 @@ renderer.setClearColor(0x000000, 0);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 50);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(1, 3, 2);
-scene.add(sun, drawing, measure, guides);
+scene.add(lights, drawing, measure, guides);                  // lumière réglable (onglet Réglages)
 state.r = 0.006;
 
 // ---------- correspondance vidéo / écran / espace ----------
@@ -422,6 +422,7 @@ function hintText(handSeen) {
   if (fistStart) return `Poing tenu : effacement ${Math.min(100, Math.round((now() - fistStart) / 12))} %`;
   if (touchG && touchG.obj) return objHint(touchG);
   if (touchNav && touchG && touchG.d0) return navHint(touchG);
+  if (!settings.hints) return '';                     // consignes coupées : seuls les messages courts restent
   if (held()) return 'Emmène-le • 2e doigt : tourner, agrandir';
   const t = toolHint();
   if (t) return t;
@@ -513,6 +514,7 @@ function xrHint() {
   const f = flashMsg();
   if (f) return f;
   if (!xrTracking) return 'Bouge doucement le téléphone pour scanner la pièce';
+  if (!settings.hints) return '';
   const t = toolHint().replace('Garde pincé', 'Garde le doigt').replace(/^Pince/, 'Touche');
   if (t) return t;
   if (!drawing.children.length) return 'Garde le doigt sur l\'écran et bouge le téléphone';
@@ -539,6 +541,7 @@ function xrFrame() {
 }
 
 async function startRoom() {
+  unlockAudio();
   document.documentElement.classList.add('xr');       // fond transparent avant d'ouvrir la caméra
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
@@ -597,6 +600,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.dataset.page === b.dataset.tab));
   if (b.dataset.tab === 'color') drawPicker();
+  if (b.dataset.tab === 'settings') renderSlots();
 });
 
 // pinceaux et formes
@@ -776,6 +780,7 @@ refresh();
 // ---------- démarrage : caméra arrière + gyroscope (iPhone : il faut une autorisation) ----------
 
 $('go').onclick = async () => {
+  unlockAudio();                                       // le toucher de départ autorise le son
   const err = $('err');
   err.textContent = '';
   try {
@@ -799,3 +804,69 @@ $('go').onclick = async () => {
   if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
   initHands();
 };
+
+// ---------- réglages : son, lumière, affichage, sauvegardes ----------
+
+addEventListener('pointerdown', unlockAudio, { once: true });
+$('ui').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('.slot')) sfx('click'); });
+
+// curseur lié à un réglage : valeur affichée à côté, enregistrée tout de suite
+function bindRange(id, key, toVal, fromVal, fmt) {
+  const el = $(id), out = el.parentElement.querySelector('output');
+  el.value = fromVal(settings[key]);
+  out.textContent = fmt(settings[key]);
+  el.oninput = () => { setSetting(key, toVal(+el.value)); out.textContent = fmt(settings[key]); };
+}
+bindRange('sVolume', 'volume', v => v / 100, v => v * 100, v => v > 0 ? Math.round(v * 100) + ' %' : 'Coupé');
+$('sVolume').onchange = () => sfx('pop');                 // on entend le volume choisi
+bindRange('sLight', 'light', v => v / 100, v => v * 100, v => Math.round(v * 100) + ' %');
+bindRange('sAmbient', 'ambient', v => v / 100, v => v * 100, v => Math.round(v * 100) + ' %');
+bindRange('sSun', 'sun', v => v, v => v, v => Math.round(v) + '°');
+
+function refreshToggles() {
+  $('tHints').classList.toggle('on', settings.hints);
+  $('tAuto').classList.toggle('on', settings.autosave);
+}
+$('tHints').onclick = () => { setSetting('hints', !settings.hints); refreshToggles(); };
+$('tAuto').onclick = () => { setSetting('autosave', !settings.autosave); refreshToggles(); };
+refreshToggles();
+
+// confirmation : un premier toucher arme le bouton (« Sûr ? »), le second agit
+function confirmFirst(btn, needed) {
+  if (!needed || (btn.dataset.armed && now() - btn.dataset.armed < 2500)) return true;
+  btn.dataset.armed = now();
+  btn.textContent = 'Sûr ?';
+  btn.classList.add('danger');
+  setTimeout(renderSlots, 2600);
+  return false;
+}
+function renderSlots() {
+  const box = $('slots');
+  box.innerHTML = '';
+  for (let i = 1; i <= SLOTS; i++) {
+    const info = slotInfo(i), row = document.createElement('div');
+    row.className = 'slot';
+    row.innerHTML = `<b>${i}</b><span class="${info.empty ? 'empty' : ''}">${info.text}</span>`;
+    const save = document.createElement('button'), load = document.createElement('button');
+    save.className = load.className = 'pill';
+    save.textContent = 'Sauver';
+    load.textContent = 'Charger';
+    load.disabled = info.empty;
+    save.onclick = () => { if (confirmFirst(save, !info.empty) && saveSlot(i)) renderSlots(); };
+    load.onclick = async () => { if (confirmFirst(load, drawing.children.length > 0) && await loadSlot(i)) togglePanel(false); };
+    row.append(save, load);
+    box.appendChild(row);
+  }
+}
+$('tExport').innerHTML = icon('export') + 'Exporter';
+$('tImport').innerHTML = icon('load') + 'Ouvrir';
+$('tExport').onclick = () => exportFile();
+$('tImport').onclick = () => $('importFile').click();
+$('importFile').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f && await importFile(f)) togglePanel(false);
+};
+
+// reprise du dessin précédent (sauvegarde auto), si le réglage est activé
+resumeAuto();

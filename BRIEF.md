@@ -46,7 +46,7 @@ En attendant un casque, le téléphone en fait office : la caméra arrière mont
 | Dessin tenu au doigt (Déplacer) + 2e doigt | Tourner et agrandir cet objet seulement |
 | Tap à 2 doigts / 3 doigts | Annuler / rétablir |
 
-Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, taille réelle, symétrie, distance du dessin au doigt). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
+Palette : onglets Pinceaux (mêmes outils que partout), Couleur (sélecteur teinte + saturation / luminosité, couleurs récentes), Outils (annuler, rétablir, vider, recentrer, taille réelle, symétrie, distance du dessin au doigt), Réglages (voir plus bas). Taille du trait : curseur vertical continu au-dessus du bouton palette. La version webcam reste disponible sur téléphone en ajoutant `?ordi` au lien.
 
 ## Version casque (Meta Quest)
 
@@ -65,6 +65,13 @@ Technologies : three.js et WebXR, avec le suivi des mains natif du Quest (pas be
 - **Formes** : règle avec mesure en centimètres, cube, sphère, cylindre, cône, plan (dimensions affichées pendant le tracé), plein ou fil de fer.
 - **Modèles de référence** (onglet Formes, aussi sur téléphone) : mannequin, chaise, canapé, renard. Posés au sol à 1,2 m, à 35 % d'opacité, pour dessiner par-dessus ; on les déplace, duplique, gomme ou annule comme un dessin. Fichiers dans `modeles/` (CC-BY 4.0, crédits dans `modeles/CREDITS.md`).
 - **Dessins fixés dans la pièce** : ils ne suivent pas la tête.
+- **Réglages** (5e onglet de la barre, aussi sur téléphone) : volume des sons (0 = coupé), lumière (force, part d’ambiance, orientation du soleil), grille au sol, consignes, sauvegarde auto. Trois emplacements de sauvegarde (Sauver / Charger, avec confirmation avant de remplacer) et export en fichier `.json` ; le téléphone peut aussi ouvrir un fichier `.json`. Les réglages et les sauvegardes restent dans le navigateur de l’appareil. Aperçu sans casque : `vr.html?apercu=settings`.
+
+## Réglages et sauvegardes (casque et téléphone)
+
+- Code commun dans `reglages.js` : réglages gardés dans le navigateur (localStorage), petits sons synthétisés (aucun fichier audio), lumière, emplacements de sauvegarde.
+- Une sauvegarde décrit chaque dessin (points et rayons du trait, type de forme, couleur, position, rotation, taille, reflet miroir, modèle de référence), pas sa géométrie : quelques kilo-octets pour un dessin ordinaire. Un fichier `.json` exporté depuis le casque s’ouvre sur le téléphone, et inversement.
+- Sauvegarde auto : toutes les 5 secondes s’il y a eu un changement ; le dessin revient tout seul à la prochaine ouverture. Charger une sauvegarde remet l’historique à zéro (on ne peut pas annuler un chargement).
 
 ## Lancer le projet
 
@@ -80,6 +87,6 @@ Le téléphone et le casque exigent HTTPS (sinon pas d'accès à la caméra). Le
 
 ## Limites actuelles
 
-- Les dessins ne sont pas sauvegardés : ils disparaissent à la fin de la session.
+- Les sauvegardes restent dans le navigateur de l’appareil : pour passer du casque au téléphone, il faut exporter puis ouvrir un fichier `.json`. La version webcam ne sauvegarde pas encore.
 - Sur ordinateur, la profondeur reste approximative, car une webcam ne mesure pas la distance.
 - La version casque est pensée pour les droitiers (dessin à droite, menu à gauche).
