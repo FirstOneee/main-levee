@@ -7,7 +7,9 @@
 // Une fois posé, c'est un dessin comme un autre : Déplacer, Gomme, Annuler, et l'outil Matière repeint
 // la pièce visée (le toit, la porte…) sans toucher au reste.
 //
-// Repère des objets : en pixels du monde (≈ 1 cm), y vers le HAUT, 0 = la base posée au sol.
+// Repère des objets : en centimètres, y vers le haut, 0 = la base posée au sol. Dans la scène (en mètres),
+// un objet est un élément { kind: 'object', pos, yaw, sc, parts } : le moteur le place (sc = 0,01 × taille choisie),
+// le déplace et le vise comme un modèle, et studio.js le dessine (ML.ext).
 
 // --- briques de construction : x, y (bas de la forme), z, dimensions, couleur, matière, options ---
 //   options : rot [rx, ry, rz] en degrés, s [sx, sy, sz] (étirement), det (nombre de côtés), tint, shine
@@ -292,21 +294,16 @@ function objBounds(parts) {
   return { lo, hi };
 }
 
-// crée l'élément de dessin d'un objet de la bibliothèque, base posée en a (repère monde de p5)
-function makeObject(key, a, s, ry) {
+// crée l'élément de dessin d'un objet de la bibliothèque, base posée en pos (repère de la scène, mètres)
+function makeObject(key, pos, size, yaw) {
   const o = OBJ[key];
-  return { type: 'group', key, name: o.name, a, s, ry, parts: o.parts.map(pt => ({ ...pt, tint: !!pt.tint })) };
+  const parts = o.parts.map(pt => ({ ...pt, tint: !!pt.tint, alpha: 1 }));
+  return { kind: 'object', key, name: o.name, pos, yaw, sc: 0.01 * size, parts, color: parts[0].color, alpha: 1 };
 }
 
-// point du monde -> repère de l'objet (y vers le haut)
-function toLocal(it, p) {
-  const x = p.x - it.a.x, y = p.y - it.a.y, z = p.z - it.a.z, c = Math.cos(-it.ry), sn = Math.sin(-it.ry);
-  return [(x * c + z * sn) / it.s, -y / it.s, (-x * sn + z * c) / it.s];
-}
-
-// la pièce sous le point : la plus proche (0 = dedans), puis la plus petite (la porte plutôt que le mur), ou null
-function partAt(it, p, tol) {
-  const q = toLocal(it, p), t = tol / it.s;
+// la pièce sous le point q (repère de l'objet, cm) : la plus proche (0 = dedans), puis la plus petite
+// (la porte plutôt que le mur), ou null
+function partAt(it, q, t) {
   let best = null, bestD = Infinity, bestV = Infinity;
   for (const pt of it.parts) {
     const h = partHalf(pt);
@@ -317,45 +314,44 @@ function partAt(it, p, tol) {
   }
   return best;
 }
-function hitObject(it, p, tol) {
+function hitObject(it, q, t) {
   if (!it.bounds) it.bounds = objBounds(it.parts);
-  const q = toLocal(it, p), t = tol / it.s, { lo, hi } = it.bounds;
-  return q.every((v, i) => v > lo[i] - t && v < hi[i] + t) && !!partAt(it, p, tol * 1.5);
+  const { lo, hi } = it.bounds;
+  return q.every((v, i) => v > lo[i] - t && v < hi[i] + t) && !!partAt(it, q, t * 1.5);
 }
+// point de la scène -> repère de l'objet (cm)
+const inObject = (it, pl) => ML.V.mul(ML.V.rotY(ML.V.sub(pl, it.pos), -it.yaw), 1 / it.sc);
 
-// --- rendu ---
+// --- rendu (dans le repère de l'objet : la matrice du moteur porte déjà position, rotation et échelle) ---
 
-function drawObject(it) {
-  push();
-  translate(it.a.x, it.a.y, it.a.z);
-  rotateY(it.ry);
-  scale(it.s);
+function drawObjectParts(it) {
   for (const pt of it.parts) {
     push();
-    translate(pt.p[0], -pt.p[1], pt.p[2]);           // y vers le haut -> y de p5 (vers le bas)
-    if (pt.rot) { rotateY(radians(pt.rot[1])); rotateX(-radians(pt.rot[0])); rotateZ(-radians(pt.rot[2])); }
+    translate(pt.p[0], pt.p[1], pt.p[2]);
+    if (pt.rot) { rotateY(radians(pt.rot[1])); rotateX(radians(pt.rot[0])); rotateZ(radians(pt.rot[2])); }
     if (pt.s) scale(pt.s[0], pt.s[1], pt.s[2]);
-    noStroke();
     setMaterial(pt);
-    if (pt.k === 'box') { if (textured(pt)) texturedBox(...pt.d); else box(...pt.d); }
+    if (pt.k === 'box') { if (textured(pt)) texturedBox(pt.d[0], pt.d[1], pt.d[2], 100); else box(...pt.d); }
     else if (pt.k === 'sph') sphere(pt.r, 24, 16);
     else if (pt.k === 'cyl') cylinder(pt.r, pt.h, pt.det || 24, 1);
-    else if (pt.k === 'cone') { rotateX(PI); cone(pt.r, pt.h, pt.det || 24, 1); }   // pointe vers le haut
+    else if (pt.k === 'cone') cone(pt.r, pt.h, pt.det || 24, 1);       // pointe vers le haut
     else if (pt.k === 'torus') { rotateX(HALF_PI); torus(pt.r, pt.t, 24, 12); }
     pop();
   }
-  pop();
 }
 
-// cadre fin autour d'un objet (aperçu avant de le poser)
-function drawObjectFrame(it) {
+// objet hors du moteur (aperçu avant de le poser), avec un cadre fin autour
+function drawObjectGhost(it) {
+  const S = ML.scene, M = ML.M4;
   if (!it.bounds) it.bounds = objBounds(it.parts);
   const { lo, hi } = it.bounds;
   push();
-  translate(it.a.x, it.a.y, it.a.z);
-  rotateY(it.ry);
-  scale(it.s);
-  translate((lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+  applyMatrix(...M.trs(S.pos, S.yaw, [S.s, S.s, S.s]));
+  applyMatrix(...M.trs(it.pos, it.yaw, [it.sc, it.sc, it.sc]));
+  ML.setLights();
+  drawObjectParts(it);
+  noLights();
+  translate((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
   noFill();
   stroke(currentTheme().accent);
   strokeWeight(1.5);
@@ -390,7 +386,7 @@ function refreshObjet(b) {
 
 function objetsPress(kind, val) {
   if (kind === 'ocat') { objUI.cat = val; return true; }
-  if (kind === 'preset') { state.preset = val; pressButton('tool', 'place'); return 'done'; }
+  if (kind === 'preset') { state.preset = val; UI.pressButton('tool', 'place'); return 'done'; }
   if (kind === 'orot') { rotateNext(); return true; }
   return false;
 }

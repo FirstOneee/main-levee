@@ -1,14 +1,19 @@
 // Main Levée • version ordinateur : l'atelier (thèmes de l'interface, ambiances de la scène, matières des blocs)
 //
-// Chargé avant sketch.js, dans le même espace global (p5 en mode global).
+// Chargé après moteur.js et avant sketch.js (p5 en mode global). Branché au moteur par ses points d'extension
+// (ML.ext : matières des formes, lumières de l'ambiance) et à la palette de sketch.js par bindUI().
 // Tout se règle à la main dans la palette (onglets Matières, Ambiance, Thème) :
 //   pincer un bouton = cliquer, pincer une glissière et bouger la main = régler.
 // Les thèmes et ambiances fournis ne se modifient pas : les retoucher crée une copie à soi,
 // gardée dans le navigateur (localStorage) avec les choix en cours.
 
 const STUDIO_KEY = 'mainlevee.ordi';
-const TILE = 200;          // taille d'un motif de matière dans la scène (px monde) : les grands blocs répètent le motif
+const TILE = 1;            // taille d'un motif de matière dans la scène (mètres) : les grands blocs répètent le motif
 const TEX = 256;           // taille des textures générées
+const state = ML.state, COLORS = ML.COLORS, icon = ML.iconSVG, flash = ML.flash;
+// palette de sketch.js : panel (élément #menu), menuOpen, pressButton(kind, val), refreshMenu()
+let UI = { panel: null, menuOpen: false, pressButton() {}, refreshMenu() {} };
+function bindUI(o) { UI = o; }
 
 // ---------- matières ----------
 
@@ -163,14 +168,17 @@ const textured = it => !it.wire && !!PATTERNS[it.mat];
 function setMaterial(it) {
   const m = MAT[it.mat] || MAT.uni;
   const tex = PATTERNS[m.key] ? matTexture(m.key, it.tint ? it.color : null) : null;
-  if (tex) texture(tex); else fill(it.color);
+  noStroke();
+  if (tex) texture(tex);
+  else { const c = hexRGB(it.color || '#ffffff'); fill(c[0], c[1], c[2], (it.alpha ?? 1) * 255); }
   const sh = it.shine ?? m.shine;
   if (sh > 0.02) { specularMaterial(70 + 185 * sh); shininess(2 + 70 * sh); }
 }
 
-// cube aux coordonnées de texture « à l'échelle » : le motif garde sa taille quel que soit le bloc
-function texturedBox(w, h, d) {
-  const x = w / 2, y = h / 2, z = d / 2;
+// pavé aux coordonnées de texture « à l'échelle » : le motif garde sa taille quel que soit le bloc.
+// unit : le pavé fait 1 × 1 × 1 (la matrice de l'élément porte déjà la taille w, h, d)
+function texturedBox(w, h, d, tile = TILE, unit = false) {
+  const x = unit ? 0.5 : w / 2, y = unit ? 0.5 : h / 2, z = unit ? 0.5 : d / 2;
   const faces = [
     [[1, 0, 0], [[x, -y, -z], [x, -y, z], [x, y, z], [x, y, -z]], d, h],
     [[-1, 0, 0], [[-x, -y, z], [-x, -y, -z], [-x, y, -z], [-x, y, z]], d, h],
@@ -181,31 +189,22 @@ function texturedBox(w, h, d) {
   ];
   beginShape(TRIANGLES);
   for (const [n, c, us, vs] of faces) {
-    const U = us / TILE, V = vs / TILE, uv = [[0, 0], [U, 0], [U, V], [0, V]];
+    const U = us / tile, V = vs / tile, uv = [[0, 0], [U, 0], [U, V], [0, V]];
     normal(n[0], n[1], n[2]);
     for (const k of [0, 1, 2, 0, 2, 3]) vertex(c[k][0], c[k][1], c[k][2], uv[k][0], uv[k][1]);
   }
   endShape();
 }
 
-// normale d'un polygone (méthode de Newell)
-function polyNormal(pts) {
-  let nx = 0, ny = 0, nz = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    nx += (a.y - b.y) * (a.z + b.z);
-    ny += (a.z - b.z) * (a.x + b.x);
-    nz += (a.x - b.x) * (a.y + b.y);
-  }
-  const l = Math.hypot(nx, ny, nz) || 1;
-  return [nx / l, ny / l, nz / l];
-}
-// coordonnées de texture d'un point d'une surface remplie : projection sur le plan le plus proche
-function planarUV(p, n) {
-  const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
-  if (ax >= ay && ax >= az) return [p.z / TILE, p.y / TILE];
-  if (ay >= az) return [p.x / TILE, p.z / TILE];
-  return [p.x / TILE, p.y / TILE];
+// moteur : formes pleines avec une matière (cube, plan, sphère, cylindre, cône) et objets tout faits (objets.js)
+const SOLIDS = ['cube', 'plane', 'sphere', 'cylinder', 'cone'];
+function extDraw(it, U) {
+  if (it.kind === 'object') { drawObjectParts(it); return true; }
+  if (!it.mat || it.wire || !SOLIDS.includes(it.kind)) return false;
+  setMaterial(it);
+  if ((it.kind === 'cube' || it.kind === 'plane') && textured(it)) texturedBox(it.size[0], it.size[1], it.size[2], TILE, true);
+  else model({ cube: U.box, plane: U.box, sphere: U.sphere, cylinder: U.cyl, cone: U.cone }[it.kind]);
+  return true;
 }
 
 // ---------- couleurs ----------
@@ -245,7 +244,7 @@ const DECOR_LIST = [
 ];
 const FLOORS = [['grille', 'Grille'], ['uni', 'Uni'], ['bois', 'Bois'], ['beton', 'Béton'], ['marbre', 'Marbre'], ['damier', 'Damier'], ['aucun', 'Aucun']];
 const AMB_PRESETS = [
-  { id: 'nuit', name: 'Nuit', decor: 'none', bg: '#0c0c0c', floor: 'grille', ambient: 110, sun: 1, sunH: 55, warm: 0 },
+  { id: 'nuit', name: 'Nuit', decor: 'none', bg: '#080808', floor: 'grille', ambient: 118, sun: 1, sunH: 53, warm: 0 },
   { id: 'studio', name: 'Studio', decor: 'none', bg: '#e9e6df', floor: 'uni', ambient: 150, sun: 0.75, sunH: 60, warm: 0.1 },
   { id: 'plan', name: 'Plan', decor: 'none', bg: '#12305a', floor: 'grille', ambient: 150, sun: 0.6, sunH: 70, warm: -0.3 },
   { id: 'atelier', name: 'Atelier', decor: 'atelier', bg: '#2a2622', floor: 'bois', ambient: 120, sun: 0.9, sunH: 45, warm: 0.35 },
@@ -343,14 +342,12 @@ function decorImage(key) {
   if (!key || key === 'none') return null;
   if (!(key in decorImgs)) {
     decorImgs[key] = 'chargement';
-    // une simple balise <img> recopiée dans une p5.Image (loadImage de p5 2 passe par fetch, refusé hors serveur)
+    // une simple balise <img> recopiée dans une p5.Image (marche aussi en ouvrant le fichier sans serveur)
     const el = new Image();
     el.onload = () => {
-      const img = createImage(1, 1);
-      img.width = img.canvas.width = el.naturalWidth;
-      img.height = img.canvas.height = el.naturalHeight;
+      const img = createImage(el.naturalWidth, el.naturalHeight);
       img.drawingContext.drawImage(el, 0, 0);
-      img.modified = true;
+      img.setModified(true);
       decorImgs[key] = img;
     };
     el.onerror = () => { decorImgs[key] = null; note('Décor introuvable'); };
@@ -360,63 +357,54 @@ function decorImage(key) {
   return img && img !== 'chargement' ? img : null;
 }
 
-// ---------- rendu de l'ambiance (appelé par draw) ----------
+// ---------- rendu de l'ambiance (appelé par draw de sketch.js) ----------
 
-function drawAmbiance(rx, ry) {
-  const a = currentAmb();
-  background(a.bg);
-  textureWrap(REPEAT);
-  textureMode(NORMAL);
-  const sky = decorImage(a.decor);
-  if (sky) {
-    // grande sphère texturée autour de la caméra, tournée avec la scène ; dessinée avant les lumières (pas d'ombrage)
-    push();
-    rotateX(rx);
-    rotateY(ry);
-    scale(-1, 1, 1);                  // vue de l'intérieur, l'image serait sinon à l'envers gauche-droite
-    noStroke();
-    texture(sky);
-    sphere(Math.max(width, height) * 3, 48, 32);
-    pop();
-    clearDepth();
-  }
-  ambientLight(a.ambient);
-  const h = radians(a.sunH), az = radians(35), w = a.warm, k = a.sun;
-  const col = w >= 0 ? [255, 255 - 55 * w, 255 - 125 * w] : [255 + 110 * w, 255 + 50 * w, 255];
-  directionalLight(col[0] * k, col[1] * k, col[2] * k, Math.cos(h) * Math.sin(az), Math.sin(h), -Math.cos(h) * Math.cos(az));
+const ambBackground = () => background(currentAmb().bg);
+
+// décor 360° : grande sphère texturée centrée sur la caméra (c), sans lumière, puis on efface la profondeur
+function drawSky(c) {
+  const img = decorImage(currentAmb().decor);
+  if (!img) return;
+  push();
+  noLights();
+  noStroke();
+  translate(c[0], c[1], c[2]);
+  scale(-1, -1, 1);                 // vue de l'intérieur, image à l'endroit (haut du ciel en haut)
+  texture(img);
+  sphere(150, 48, 32);
+  pop();
+  drawingContext.clear(drawingContext.DEPTH_BUFFER_BIT);
 }
 
-function drawFloor(y, half) {
-  const a = currentAmb();
-  if (a.floor === 'aucun') return;
-  const dark = lum(a.bg) < 0.5;
-  if (a.floor === 'grille') {
-    stroke(dark ? 255 : 0, dark ? 22 : 30);
-    strokeWeight(1);
-    for (let i = -half; i <= half; i += 80) {
-      line(i, y, -half, i, y, half);
-      line(-half, y, i, half, y, i);
-    }
-    noFill();
-    stroke(dark ? 255 : 0, dark ? 12 : 18);
-    push();
-    translate(0, y - half, 0);
-    box(half * 2);
-    pop();
-    return;
-  }
+// lumières de l'ambiance (remplacent celles du moteur, via ML.ext.lights)
+function ambLights() {
+  const a = currentAmb(), A = a.ambient;
+  ambientLight(A * 0.95, A * 0.97, A);
+  const h = radians(a.sunH), az = radians(35), w = a.warm, k = a.sun * 0.8;
+  const col = w >= 0 ? [255, 255 - 55 * w, 255 - 125 * w] : [255 + 110 * w, 255 + 50 * w, 255];
+  directionalLight(col[0] * k, col[1] * k, col[2] * k, -Math.cos(h) * Math.sin(az), -Math.sin(h), -Math.cos(h) * Math.cos(az));
+  const f = A / 118 * 0.9;          // contre-jour léger, comme le moteur
+  directionalLight(60 * f, 64 * f, 76 * f, 0.4, 0.5, 0.6);
+}
+
+// sol plein (uni ou matière) : une estrade de 16 × 16 m autour du point de départ (plus loin, la grille de texture scintille)
+function drawSolidFloor() {
+  const a = currentAmb(), half = 8, ox = 0, oz = 0, Y = -0.003;
   push();
+  ambLights();
   noStroke();
-  if (a.floor === 'uni') fill(mixHex(a.bg, dark ? '#ffffff' : '#000000', 0.12));
+  if (a.floor === 'uni') fill(mixHex(a.bg, lum(a.bg) < 0.5 ? '#ffffff' : '#000000', 0.12));
   else texture(matTexture(a.floor, null));
-  const U = half * 2 / TILE, Y = y + 1;           // juste sous l'ombre du curseur
   beginShape(TRIANGLES);
-  normal(0, -1, 0);
-  for (const [x, z, u, v] of [[-half, -half, 0, 0], [half, -half, U, 0], [half, half, U, U], [-half, -half, 0, 0], [half, half, U, U], [-half, half, 0, U]])
-    vertex(x, Y, z, u, v);
+  normal(0, 1, 0);
+  const P = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].map(([i, j]) => [ox + i * half, oz + j * half]);
+  for (const [x, z] of P) vertex(x, Y, z, x / TILE, z / TILE);
   endShape();
   pop();
 }
+const floorKind = () => currentAmb().floor;
+// couleur des lignes et ombres selon le fond : claires sur fond sombre, sombres sur fond clair
+const inkOnBg = () => lum(currentAmb().bg) < 0.5 ? 255 : 0;
 
 // ---------- palette : onglets Matières, Ambiance, Thème ----------
 
@@ -466,7 +454,7 @@ function buildStudio(group, btn) {
   slider(g, 'theme.round');
 
   // glissières à la souris (la main passe par updateGestures)
-  panel.addEventListener('pointerdown', e => {
+  UI.panel.addEventListener('pointerdown', e => {
     const s = e.target.closest && e.target.closest('.slider');
     if (!s || e.pointerType === 'touch') return;
     sliderFrom(s, e.clientX);
@@ -497,7 +485,7 @@ function renderStudioLists() {
       b.dataset.kind = kind;
       b.dataset.val = x.id;
       b.innerHTML = face(x) + `<span class="name">${x.name}</span>`;
-      b.onclick = () => pressButton(kind, x.id);
+      b.onclick = () => UI.pressButton(kind, x.id);
       g.appendChild(b);
     });
   };
@@ -512,8 +500,8 @@ function renderStudioLists() {
 function refreshStudio() {
   const t = currentTheme(), a = currentAmb();
   for (const [k, armed] of Object.entries(delArmed)) if (armed && millis() - armed > 2500) delArmed[k] = 0;
-  panel.querySelectorAll('section[data-tab]').forEach(s => { s.hidden = s.dataset.tab !== studio.tab; });
-  panel.querySelectorAll('button').forEach(b => {
+  UI.panel.querySelectorAll('section[data-tab]').forEach(s => { s.hidden = s.dataset.tab !== studio.tab; });
+  UI.panel.querySelectorAll('button').forEach(b => {
     const { kind, val } = b.dataset;
     refreshObjet(b);
     if (kind === 'tab') b.classList.toggle('on', studio.tab === val);
@@ -541,7 +529,7 @@ function refreshStudio() {
       b.classList.toggle('danger', !!delArmed[which]);
     }
   });
-  panel.querySelectorAll('.slider').forEach(s => {
+  UI.panel.querySelectorAll('.slider').forEach(s => {
     const [, min, max, , fmt] = SLIDERS[s.dataset.key], v = sliderValue(s.dataset.key);
     s.querySelector('.track i').style.width = (100 * (v - min) / (max - min)) + '%';
     s.querySelector('em').textContent = fmt(v);
@@ -557,7 +545,7 @@ function sliderValue(key) {
 }
 
 function sliderAt(pt) {
-  if (!pt || !menuOpen) return null;
+  if (!pt || !UI.menuOpen) return null;
   const el = document.elementFromPoint(pt.x, pt.y);
   return el && el.closest ? el.closest('#menu .slider') : null;
 }
@@ -625,25 +613,25 @@ function studioPress(kind, val) {
 // après un changement : listes (pastilles), boutons, sauvegarde
 function syncStudio() {
   const t = currentTheme(), a = currentAmb();
-  panel.querySelectorAll('button[data-kind=theme]').forEach(b => {
+  UI.panel.querySelectorAll('button[data-kind=theme]').forEach(b => {
     if (b.dataset.val !== t.id) return;
     const d = b.querySelector('.dots');
     d.style.background = t.paper;
     d.children[0].style.background = t.ink;
     d.children[1].style.background = t.accent;
   });
-  panel.querySelectorAll('button[data-kind=amb]').forEach(b => {
+  UI.panel.querySelectorAll('button[data-kind=amb]').forEach(b => {
     if (b.dataset.val === a.id) b.querySelector('.amb').style.background =
       a.bg + (a.decor !== 'none' ? ` url(decors/${a.decor}.jpg) center/cover` : '');
   });
   studio.mat = state.mat; studio.tint = state.tint; studio.shine = state.shine;
   saveStudio();
-  refreshMenu();
+  UI.refreshMenu();
 }
 
 // petit message dans la barre de la palette
 function note(msg) {
-  const h = panel && panel.querySelector('header .handle');
+  const h = UI.panel && UI.panel.querySelector('header .handle');
   if (!h) return;
   h.textContent = msg;
   clearTimeout(noteT);
@@ -661,6 +649,17 @@ function cycleStudio(which) {
 }
 
 function initStudio() {
+  Object.assign(state, { mat: 'uni', tint: false, shine: MAT.uni.shine, preset: 'maison', objScale: 1, objRot: 0 });
+  Object.assign(ML.ICON_PATHS, {
+    paint: ['M4 4h11v6H4z', 'M15 7h3v6h-7v3', 'M10 16h2v5h-2z'],
+    place: ['M4 11 12 4l8 7', 'M6 10v10h12V10', 'M10 20v-6h4v6'],
+    plus: ['M12 5v14M5 12h14'],
+  });
+  ML.ext.draw = extDraw;
+  ML.ext.hits = (it, q, tol) => it.kind === 'object' && hitObject(it, q, tol / it.sc);
+  ML.ext.lights = ambLights;
+  textureMode(NORMAL);
+  textureWrap(REPEAT);
   loadStudio();
   state.mat = studio.mat;
   state.tint = studio.tint;
