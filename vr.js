@@ -386,6 +386,7 @@ menuCanvas.width = CW;
 menuCanvas.height = CH;
 const menuTex = new THREE.CanvasTexture(menuCanvas);
 menuTex.colorSpace = THREE.SRGBColorSpace;
+menuTex.anisotropy = renderer.capabilities.getMaxAnisotropy();   // texte net même quand le menu est vu de biais
 const menu = new THREE.Mesh(
   new THREE.PlaneGeometry(MENU_W, MENU_H),
   new THREE.MeshBasicMaterial({ map: menuTex, transparent: true, side: THREE.DoubleSide })
@@ -779,14 +780,14 @@ function headYaw() {
   if (Math.hypot(d.x, d.z) < 0.2) return null;
   return Math.atan2(-d.x, -d.z);
 }
-// retient où est la palette par rapport à soi (entre 30 et 80 cm, à portée de main)
+// retient où est la palette par rapport à soi (entre 45 et 80 cm : plus près, le Quest 2 rend flou)
 function anchorHere() {
   const y = headYaw();
   if (y !== null) body.yaw = y;
   body.turning = false;
   body.off.copy(menu.position).sub(head).applyAxisAngle(UP, -body.yaw);
   const L = body.off.length();
-  if (L < 0.3) body.off.setLength(0.3);
+  if (L < 0.45) body.off.setLength(0.45);
   if (L > 0.8) body.off.setLength(0.8);
 }
 // la palette est-elle dans le champ de vision ?
@@ -866,6 +867,8 @@ function updateMenu(left, right) {
   } else if (!pinned && left) {
     _a.copy(left.wrist);
     _a.y += 0.1 + MENU_H / 2 * menu.scale.y;       // la barre flotte 10 cm au-dessus du poignet (pas collée à la main)
+    _b.copy(_a).sub(head); _b.y = 0;                // et 6 cm plus loin de soi : moins flou dans le casque
+    if (_b.lengthSq() > 1e-4) _a.addScaledVector(_b.normalize(), 0.06);
     menu.position.lerp(_a, 0.4);
   }
   menu.lookAt(head);
@@ -969,6 +972,23 @@ function updateNav(menuHand, drawHand) {
   if (nav && rp) regrab(drawHand.pos);                                    // l'autre main a lâché : on reprend l'objet sans saut
   nav = null;
   showNavGuide(null);
+  updateReach(lp && !obj && !(menu.visible && menuHit(menuHand.tip).near) ? menuHand : null);
+}
+
+// raccourci portée : l'autre main pince et avance (plus loin) ou recule (plus près), même en plein trait
+let reachAdj = null;
+function updateReach(m) {
+  if (!m) {
+    if (reachAdj) { setSetting('reach', settings.reach); reachAdj = null; drawMenu(); }
+    return;
+  }
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(renderer.xr.getCamera().getWorldQuaternion(_q));
+  f.y = 0;
+  if (f.lengthSq() < 1e-4) return;
+  f.normalize();
+  if (!reachAdj) { reachAdj = { r0: settings.reach || 0, p0: m.pos.clone(), f }; sfx('tick'); }
+  const d = _b.copy(m.pos).sub(reachAdj.p0).dot(reachAdj.f);           // cm gagnés vers l'avant
+  settings.reach = Math.round(THREE.MathUtils.clamp(reachAdj.r0 + d * 2.5, 0, REACH_MAX) * 100) / 100;
 }
 
 function showNavGuide(L, R, mid) {
@@ -1075,6 +1095,7 @@ function hintText(right) {
   const f = flashMsg();
   if (f) return f;
   if (nav) return navHint();
+  if (reachAdj) return settings.reach > 0.005 ? `Portée : ${Math.round(settings.reach * 100)} cm • avance ou recule l'autre main` : 'Portée : sur la main';
   if (drag) return follow ? 'Lâche : la palette restera là et te suivra' : 'Lâche : la palette restera fixée là';
   if (!settings.hints) return '';                    // consignes coupées : seuls les messages courts restent
   if (held()) return 'Emmène-le • pince l\'autre main : tourner, agrandir';
